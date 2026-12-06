@@ -20,18 +20,21 @@ let targetDistance = 0;
 let startTargetKm = 0;
 let lastPos = null;
 
-// 포켓몬 월드 & 실제 건물 & 도감 상태
+// 포켓몬 월드 & 스트리밍 도시 오브젝트 상태
 let routeLatLngs = [];
 let routeWorldPts = [];
-let worldBuildings = [];
+let realRoads = [];
+let realBuildings = [];
 let targetPokemon = null;
 let autoEncounterTriggered = false;
 let isSimulating = false;
 let simProgressM = 0;
 
-// 오직 GPS 수신(또는 실내 자동 테스트) 이동에 의해서만 움직이는 트레이너 상태
+// 트레이너 및 쿼터뷰 카메라 상태
 let trainer = { x: 0, z: 0, facing: 0, walkCycle: 0, moving: false, lastMoveAt: 0 };
 let camYaw = 0;
+let targetCamYaw = 0;
+let autoAlignCam = true;
 let pokeScreenHitBox = null;
 let bag = { ball: 20, berry: 5, berryActive: false };
 
@@ -62,7 +65,7 @@ window.addEventListener('load', () => {
     initMap();
     setupGeolocation();
     setupSlideNavigation();
-    setupCanvasPokemonClick();
+    setupCanvasControls();
     resizeWorldCanvas();
     requestAnimationFrame(worldLoop);
 
@@ -99,8 +102,12 @@ function goToSlidePage(pageIndex) {
     if (track) track.style.transform = pageIndex === 1 ? 'translateX(-50%)' : 'translateX(0%)';
     btnMap?.classList.toggle('active', pageIndex === 0);
     btnWorld?.classList.toggle('active', pageIndex === 1);
-    if (pageIndex === 1) resizeWorldCanvas();
-    else setTimeout(() => map?.invalidateSize(), 120);
+    if (pageIndex === 1) {
+        resizeWorldCanvas();
+        setTimeout(resizeWorldCanvas, 60);
+    } else {
+        setTimeout(() => map?.invalidateSize(), 120);
+    }
 }
 
 function setupSlideNavigation() {
@@ -129,54 +136,38 @@ function initMap() {
     }, 250);
 }
 
-async function loadNearbyBuildings(centerLat, centerLng) {
-    const statusEl = document.getElementById('worldBuildingStatus');
+// 실제 주변 도로/건물 로드 (무료 Overpass API) + 무한 절차적 도시 생성기 보조
+async function loadRealCityFeatures(centerLat, centerLng) {
     try {
-        const query = `[out:json][timeout:6];way["building"](around:450,${centerLat},${centerLng});out body;>;out skel qt;`;
+        const query = `[out:json][timeout:6];(way["highway"~"primary|secondary|tertiary|residential|footway|pedestrian"](around:500,${centerLat},${centerLng});way["building"](around:450,${centerLat},${centerLng}););out body;>;out skel qt;`;
         const res = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: query });
         if (res.ok) {
             const data = await res.json();
             const nodes = new Map();
             data.elements.forEach(el => { if (el.type === 'node') nodes.set(el.id, { lat: el.lat, lng: el.lon }); });
-            const parsed = [];
+
+            const roads = [];
+            const blds = [];
             data.elements.forEach(el => {
-                if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length >= 4) {
-                    const poly = el.nodes.map(nid => nodes.get(nid)).filter(Boolean).map(pt => latLngToWorld(pt.lat, pt.lng));
-                    if (poly.length >= 3) {
-                        const levels = parseInt(el.tags?.['building:levels']) || (2 + (el.id % 3));
-                        parsed.push({ poly, height: Math.min(38, levels * 7) });
+                if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length >= 2) {
+                    const pts = el.nodes.map(nid => nodes.get(nid)).filter(Boolean).map(pt => latLngToWorld(pt.lat, pt.lng));
+                    if (el.tags?.highway && pts.length >= 2) {
+                        roads.push({ pts, width: 10 });
+                    } else if (el.tags?.building && pts.length >= 3) {
+                        const levels = parseInt(el.tags['building:levels']) || (2 + (el.id % 4));
+                        blds.push({ poly: pts, height: Math.min(36, levels * 6.5), style: el.id % 4 });
                     }
                 }
             });
-            if (parsed.length > 0) {
-                worldBuildings = parsed.slice(0, 40);
-                if (statusEl) statusEl.innerText = `🏢 주변 실제 건물 ${worldBuildings.length}채 동기화 · 도착 후 포켓몬 클릭!`;
-                return;
-            }
+            realRoads = roads.slice(0, 90);
+            realBuildings = blds.slice(0, 50);
         }
     } catch (e) {}
 
-    worldBuildings = [];
-    for (let i = 0; i < 16; i++) {
-        const refPt = routeWorldPts.length > 0
-            ? routeWorldPts[Math.floor((i / 16) * routeWorldPts.length)]
-            : { x: (i - 8) * 35, z: i * 40 };
-        const sideSign = i % 2 === 0 ? 1 : -1;
-        const offset = 32 + (i % 3) * 18;
-        const cx = refPt.x + sideSign * offset;
-        const cz = refPt.z + ((i % 3) - 1) * 20;
-        const hw = 9 + (i % 3) * 3;
-        worldBuildings.push({
-            poly: [
-                { x: cx - hw, z: cz - hw },
-                { x: cx + hw, z: cz - hw },
-                { x: cx + hw, z: cz + hw },
-                { x: cx - hw, z: cz + hw }
-            ],
-            height: 15 + (i % 3) * 6
-        });
+    const statusEl = document.getElementById('worldBuildingStatus');
+    if (statusEl) {
+        statusEl.innerText = '🧭 쿼터뷰 월드 · 우측 상단 🧭 버튼으로 정면 시점 복귀!';
     }
-    if (statusEl) statusEl.innerText = '🌿 무한 평야맵 · 도착 후 포켓몬을 클릭해서 포획하세요!';
 }
 
 function checkLocalStorage() {
@@ -197,18 +188,22 @@ function checkLocalStorage() {
             }).addTo(map);
             map.fitBounds(coursePolyline.getBounds(), { padding: [30, 30] });
             userMarker.setLatLng(routeLatLngs[0]);
+
             if (routeWorldPts.length >= 2) {
-                camYaw = Math.atan2(routeWorldPts[1].x, routeWorldPts[1].z);
-                trainer.facing = camYaw;
+                const initYaw = Math.atan2(routeWorldPts[1].x - routeWorldPts[0].x, routeWorldPts[1].z - routeWorldPts[0].z);
+                trainer.facing = initYaw;
+                camYaw = initYaw;
+                targetCamYaw = initYaw;
             }
-            loadNearbyBuildings(routeLatLngs[0][0], routeLatLngs[0][1]);
+            loadRealCityFeatures(routeLatLngs[0][0], routeLatLngs[0][1]);
         }
         if (els.dist) els.dist.innerText = startTargetKm.toFixed(2);
     } else {
         startTargetKm = 0;
         targetDistance = 0;
         if (els.dist) els.dist.innerText = "0.00";
-        loadNearbyBuildings(37.5665, 126.9780);
+        routeWorldPts = [{ x: 0, z: -30 }, { x: 0, z: 500 }];
+        loadRealCityFeatures(37.5665, 126.9780);
     }
 
     if (savedPoke) {
@@ -216,6 +211,9 @@ function checkLocalStorage() {
     } else if (routeLatLngs.length > 0) {
         const endLL = routeLatLngs[routeLatLngs.length - 1];
         targetPokemon = { id: 25, name: '피카츄', tier: 'NORMAL', cp: 600, hp: 130, atk: 24, lat: endLL[0], lng: endLL[1] };
+    } else {
+        const frontLL = worldToLatLng(0, 65);
+        targetPokemon = { id: 59, name: '윈디', tier: 'RARE', cp: 1456, hp: 170, atk: 32, lat: frontLL[0], lng: frontLL[1] };
     }
 
     if (targetPokemon) {
@@ -247,7 +245,10 @@ function updatePosition(pos) {
     if (!isSimulating) userMarker.setLatLng(latlng);
     if (!isFirstGpsLock) {
         isFirstGpsLock = true;
-        if (!coursePolyline) map.setView(latlng, 17);
+        if (!coursePolyline) {
+            map.setView(latlng, 17);
+            loadRealCityFeatures(latlng[0], latlng[1]);
+        }
     }
     if (isRunning && !isSimulating) map.panTo(latlng, { animate: true, duration: 0.4 });
     if (els.gpsStatus) {
@@ -267,7 +268,7 @@ function processRunningData(pos) {
             const dz = w.z - trainer.z;
             if (Math.hypot(dx, dz) > 0.1) {
                 trainer.facing = Math.atan2(dx, dz);
-                camYaw = trainer.facing;
+                if (autoAlignCam) targetCamYaw = trainer.facing;
             }
             trainer.x = w.x;
             trainer.z = w.z;
@@ -297,7 +298,7 @@ function advanceTrainerBySimulation(nx, nz, stepM) {
     const dz = nz - trainer.z;
     if (Math.hypot(dx, dz) > 0.05) {
         trainer.facing = Math.atan2(dx, dz);
-        camYaw = trainer.facing;
+        if (autoAlignCam) targetCamYaw = trainer.facing;
     }
     trainer.x = nx;
     trainer.z = nz;
@@ -332,25 +333,70 @@ function checkTargetPokemonArrival() {
     }
 }
 
-function setupCanvasPokemonClick() {
+// 캔버스 드래그 회전 + 우측 상단 나침반(시점 정렬) 버튼 + 포켓몬 직접 터치 포획
+function setupCanvasControls() {
     const canvas = document.getElementById('worldCanvas');
+    let dragging = false;
+    let lastClientX = 0;
+    let movedPx = 0;
+
     canvas?.addEventListener('pointerdown', (e) => {
-        if (!targetPokemon || !pokeScreenHitBox) return;
         const rect = canvas.getBoundingClientRect();
         const scaleX = canvas.width / rect.width;
         const scaleY = canvas.height / rect.height;
         const cx = (e.clientX - rect.left) * scaleX;
         const cy = (e.clientY - rect.top) * scaleY;
 
-        const { x, y, w, h } = pokeScreenHitBox;
-        if (cx >= x - 14 && cx <= x + w + 14 && cy >= y - 14 && cy <= y + h + 14) {
-            const distM = getDistanceToTargetPokemon();
-            if (distM <= 65) {
-                isSimulating = false;
-                trainer.moving = false;
-                openEncounterModal(targetPokemon);
+        // 우측 상단 나침반 버튼 클릭 시 진행 방향 + 포켓몬 방향으로 카메라 즉시 정렬
+        if (cx >= canvas.width - 54 && cy >= 38 && cy <= 86) {
+            autoAlignCam = true;
+            if (targetPokemon) {
+                const tw = latLngToWorld(targetPokemon.lat, targetPokemon.lng);
+                targetCamYaw = Math.atan2(tw.x - trainer.x, tw.z - trainer.z);
             } else {
-                alert(`포켓몬까지 약 ${Math.round(distM)}m 남았습니다! 조금 더 가까이 이동해 주세요.`);
+                targetCamYaw = trainer.facing;
+            }
+            return;
+        }
+
+        dragging = true;
+        lastClientX = e.clientX;
+        movedPx = 0;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastClientX;
+        movedPx += Math.abs(dx);
+        if (movedPx > 6) {
+            autoAlignCam = false;
+            targetCamYaw += dx * 0.009;
+            camYaw = targetCamYaw;
+        }
+        lastClientX = e.clientX;
+    });
+
+    window.addEventListener('pointerup', (e) => {
+        if (!dragging) return;
+        dragging = false;
+
+        if (movedPx < 8 && targetPokemon && pokeScreenHitBox && canvas) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const cx = (e.clientX - rect.left) * scaleX;
+            const cy = (e.clientY - rect.top) * scaleY;
+
+            const { x, y, w, h } = pokeScreenHitBox;
+            if (cx >= x - 22 && cx <= x + w + 22 && cy >= y - 22 && cy <= y + h + 22) {
+                const distM = getDistanceToTargetPokemon();
+                if (distM <= 90) {
+                    isSimulating = false;
+                    trainer.moving = false;
+                    openEncounterModal(targetPokemon);
+                } else {
+                    alert(`포켓몬까지 약 ${Math.round(distM)}m 남았습니다! 조금 더 가까이 이동해 주세요.`);
+                }
             }
         }
     });
@@ -399,10 +445,19 @@ function startRunSession(simMode = false) {
     isRunning = true;
     isPaused = false;
     isSimulating = simMode;
+    autoAlignCam = true;
     simProgressM = 0;
     autoEncounterTriggered = false;
     trainer.x = 0;
     trainer.z = 0;
+
+    if (simMode && routeWorldPts.length < 2) {
+        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 65 };
+        routeWorldPts = [{ x: 0, z: 0 }, tw];
+        const initYaw = Math.atan2(tw.x, tw.z);
+        trainer.facing = initYaw;
+        targetCamYaw = initYaw;
+    }
 
     const startLL = routeLatLngs.length > 0 ? routeLatLngs[0] : [userMarker.getLatLng().lat, userMarker.getLatLng().lng];
     lastPos = startLL;
@@ -427,7 +482,14 @@ function startRunSession(simMode = false) {
 
 els.btnStart?.addEventListener('click', () => startRunSession(false));
 document.getElementById('btnSimStart')?.addEventListener('click', () => startRunSession(true));
-document.getElementById('btnToggleSim')?.addEventListener('click', () => { isSimulating = !isSimulating; });
+document.getElementById('btnToggleSim')?.addEventListener('click', () => {
+    autoAlignCam = true;
+    if (!isSimulating && routeWorldPts.length < 2) {
+        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 65 };
+        routeWorldPts = [{ x: trainer.x, z: trainer.z }, tw];
+    }
+    isSimulating = !isSimulating;
+});
 
 els.btnPause?.addEventListener('click', () => {
     isPaused = true;
@@ -529,12 +591,12 @@ document.getElementById('btnThrowBall')?.addEventListener('click', () => {
     bag.ball -= 1;
     document.getElementById('ballCount').innerText = bag.ball;
     const img = document.getElementById('encImg');
-    img.style.transform = 'scale(0.35) rotate(360deg)';
+    img.style.transform = 'translateY(-40px) scale(0.3) rotate(360deg)';
 
     setTimeout(() => {
-        img.style.transform = 'scale(1) rotate(0deg)';
-        const baseChance = 0.80 + (targetPokemon.catchBonus || 0);
-        const chance = bag.berryActive ? Math.min(0.96, baseChance + 0.16) : baseChance;
+        img.style.transform = 'translateY(0) scale(1) rotate(0deg)';
+        const baseChance = 0.85 + (targetPokemon.catchBonus || 0);
+        const chance = bag.berryActive ? Math.min(0.98, baseChance + 0.14) : baseChance;
         if (Math.random() <= chance) {
             const caught = {
                 id: targetPokemon.id,
@@ -546,14 +608,17 @@ document.getElementById('btnThrowBall')?.addEventListener('click', () => {
                 caughtAt: Date.now()
             };
             registerPokemonToPokedex(caught);
-            alert(`🎊 ${caught.name} (CP ${caught.cp}) 포획 성공!\n📖 포켓몬 도감에 등록되었습니다!`);
+            alert(`🎊 ${caught.name} (CP ${caught.cp}) 포획 성공!\n📖 프로필 도감에 등록되었습니다!`);
             document.getElementById('encounterOverlay')?.classList.add('hidden');
         } else {
             document.getElementById('encMsg').innerText = "앗! 볼에서 빠져나왔다! 다시 던져보세요!";
         }
-    }, 400);
+    }, 420);
 });
 
+// =========================================================================
+// 넓은 상공 쿼터뷰 + 무한 스트리밍 도시 건물/가로수/도로 렌더러
+// =========================================================================
 const worldCanvas = document.getElementById('worldCanvas');
 const ctx = worldCanvas.getContext('2d');
 
@@ -561,31 +626,30 @@ function resizeWorldCanvas() {
     const pane = document.getElementById('worldPane');
     if (!pane || !worldCanvas) return;
     worldCanvas.width = pane.clientWidth || 400;
-    worldCanvas.height = pane.clientHeight || 280;
+    worldCanvas.height = pane.clientHeight || 320;
 }
 
+// 넓은 상공 쿼터뷰 카메라 (지평선을 높이고 시야를 넓혀 주변 건물과 길 전체가 한눈에 보임)
 function toCameraLocal(wx, wy, wz) {
-    const camDist = 68;
-    const camH = 54;
-    const camX = trainer.x - Math.sin(camYaw) * camDist;
-    const camZ = trainer.z - Math.cos(camYaw) * camDist;
-    const dx = wx - camX;
-    const dz = wz - camZ;
-    const rx = dx * Math.cos(-camYaw) - dz * Math.sin(-camYaw);
-    const rz = dx * Math.sin(-camYaw) + dz * Math.cos(-camYaw);
-    return { rx, dy: wy - camH, rz };
+    const dx = wx - trainer.x;
+    const dz = wz - trainer.z;
+    const cosY = Math.cos(camYaw);
+    const sinY = Math.sin(camYaw);
+    const rx = dx * cosY - dz * sinY;
+    const forward = dx * sinY + dz * cosY;
+    return { rx, dy: wy - 68, rz: forward + 56 };
 }
 
 function projectFromCameraLocal(c, w, h) {
-    const pitch = 0.46;
+    const pitch = 0.72; // 위에서 45도로 시원하게 내려다보는 쿼터뷰
     const camY = c.dy * Math.cos(pitch) + c.rz * Math.sin(pitch);
     const depth = -c.dy * Math.sin(pitch) + c.rz * Math.cos(pitch);
-    if (depth <= 4) return null;
-    const fov = Math.min(w, h) * 0.92;
+    if (depth <= 6) return null;
+    const fov = Math.min(w, h) * 0.95;
     const scale = fov / depth;
     return {
         sx: w * 0.5 + c.rx * scale,
-        sy: h * 0.34 - camY * scale,
+        sy: h * 0.22 - camY * scale,
         scale,
         depth
     };
@@ -611,13 +675,113 @@ function clipSegmentNear(p1, p2, nearZ = 8) {
     return [c1, c2];
 }
 
+function drawRoadRibbon(pts, halfWidth, fillStyle, strokeStyle, w, h) {
+    for (let i = 0; i < pts.length - 1; i++) {
+        const seg = clipSegmentNear(pts[i], pts[i + 1], 8);
+        if (!seg) continue;
+        const [c1, c2] = seg;
+        const dx = c2.rx - c1.rx;
+        const dz = c2.rz - c1.rz;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = (-dz / len) * halfWidth;
+        const nz = (dx / len) * halfWidth;
+
+        const q1 = projectFromCameraLocal({ rx: c1.rx + nx, dy: c1.dy, rz: c1.rz + nz }, w, h);
+        const q2 = projectFromCameraLocal({ rx: c2.rx + nx, dy: c2.dy, rz: c2.rz + nz }, w, h);
+        const q3 = projectFromCameraLocal({ rx: c2.rx - nx, dy: c2.dy, rz: c2.rz - nz }, w, h);
+        const q4 = projectFromCameraLocal({ rx: c1.rx - nx, dy: c1.dy, rz: c1.rz - nz }, w, h);
+
+        if (q1 && q2 && q3 && q4) {
+            ctx.beginPath();
+            ctx.moveTo(q1.sx, q1.sy);
+            ctx.lineTo(q2.sx, q2.sy);
+            ctx.lineTo(q3.sx, q3.sy);
+            ctx.lineTo(q4.sx, q4.sy);
+            ctx.closePath();
+            ctx.fillStyle = fillStyle;
+            ctx.fill();
+            if (strokeStyle) {
+                ctx.strokeStyle = strokeStyle;
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+            }
+        }
+    }
+}
+
+// 트레이너가 어디로 이동하든 주변 반경 320m에 끊임없이 생성되는 도시 블록(도로·건물·가로수·포켓스톱)
+function getStreamingCityObjects() {
+    const cellSize = 68;
+    const gxCenter = Math.floor(trainer.x / cellSize);
+    const gzCenter = Math.floor(trainer.z / cellSize);
+    const roads = [];
+    const buildings = [];
+    const trees = [];
+    const pokestops = [];
+
+    for (let gx = gxCenter - 4; gx <= gxCenter + 4; gx++) {
+        const xLine = gx * cellSize;
+        roads.push({
+            pts: [{ x: xLine, z: (gzCenter - 5) * cellSize }, { x: xLine, z: (gzCenter + 5) * cellSize }],
+            width: gx % 2 === 0 ? 11 : 8
+        });
+    }
+    for (let gz = gzCenter - 4; gz <= gzCenter + 4; gz++) {
+        const zLine = gz * cellSize;
+        roads.push({
+            pts: [{ x: (gxCenter - 5) * cellSize, z: zLine }, { x: (gxCenter + 5) * cellSize, z: zLine }],
+            width: gz % 2 === 0 ? 11 : 8
+        });
+    }
+
+    for (let gx = gxCenter - 3; gx <= gxCenter + 3; gx++) {
+        for (let gz = gzCenter - 3; gz <= gzCenter + 3; gz++) {
+            const hash = Math.abs((gx * 73856093) ^ (gz * 19349663));
+            const cx = gx * cellSize + cellSize * 0.5;
+            const cz = gz * cellSize + cellSize * 0.5;
+
+            // 공원 구역 (가로수 3그루 + 포켓스톱)
+            if (hash % 5 === 0) {
+                trees.push({ x: cx - 10, z: cz - 8 });
+                trees.push({ x: cx + 10, z: cz + 6 });
+                pokestops.push({ x: cx, z: cz });
+            } else {
+                // 상가/아파트/오피스 3D 빌딩 + 보도블록 부지 패드
+                const hw = 14 + (hash % 5);
+                buildings.push({
+                    poly: [
+                        { x: cx - hw, z: cz - hw },
+                        { x: cx + hw, z: cz - hw },
+                        { x: cx + hw, z: cz + hw },
+                        { x: cx - hw, z: cz + hw }
+                    ],
+                    height: 14 + (hash % 4) * 7,
+                    style: hash % 4
+                });
+                // 길모퉁이 가로수 1그루 추가
+                trees.push({ x: cx - hw - 4, z: cz + hw + 4 });
+            }
+        }
+    }
+
+    return { roads, buildings, trees, pokestops };
+}
+
 let lastT = performance.now();
 function worldLoop(now) {
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
 
+    // 부드러운 카메라 회전 보간
+    if (autoAlignCam) {
+        let diff = targetCamYaw - camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        camYaw += diff * Math.min(1, dt * 6);
+    }
+
     if (isRunning && !isPaused && isSimulating && routeWorldPts.length >= 2) {
-        const speedMs = Math.max(16, targetDistance / 20);
+        const speedMs = Math.max(14, targetDistance / 22);
         simProgressM += speedMs * dt;
         trainer.walkCycle += dt;
         let acc = 0, moved = false;
@@ -649,103 +813,83 @@ function worldLoop(now) {
     requestAnimationFrame(worldLoop);
 }
 
-function draw3DTrainer(sx, sy, walkPhase, isMoving) {
-    const swing = isMoving ? Math.sin(walkPhase * 11) : 0;
-    const bounce = isMoving ? Math.abs(Math.sin(walkPhase * 11)) * 3.5 : 0;
+function drawPoGoTrainer(sx, sy, walkPhase, isMoving, now) {
+    const swing = isMoving ? Math.sin(walkPhase * 12) : 0;
+    const bounce = isMoving ? Math.abs(Math.sin(walkPhase * 12)) * 3.5 : 0;
 
     ctx.save();
     ctx.translate(sx, sy);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    const pulse = (now * 0.0012) % 1;
+    ctx.strokeStyle = `rgba(125, 211, 252, ${0.88 * (1 - pulse)})`;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(0, 2, 16, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 2, 16 + pulse * 34, 6 + pulse * 13, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 21, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 13, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(0, -bounce);
 
-    const leftLegY = swing * 4;
-    const rightLegY = -swing * 4;
+    const leftLegY = swing * 4.5;
+    const rightLegY = -swing * 4.5;
+
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath(); ctx.roundRect(-8, -24 + leftLegY, 6.5, 18, 3); ctx.fill();
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.roundRect(-9.5, -8 + leftLegY, 8.5, 6.5, 2.5); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-9.5, -3 + leftLegY, 8.5, 2);
 
     ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.roundRect(-8, -22 + leftLegY, 6.5, 17, 3);
-    ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.roundRect(-9.5, -7 + leftLegY, 8.5, 6, 2.5);
-    ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(-9.5, -2.5 + leftLegY, 8.5, 2);
-
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(1.5, -22 + rightLegY, 6.5, 17, 3);
-    ctx.fill();
+    ctx.beginPath(); ctx.roundRect(1.5, -24 + rightLegY, 6.5, 18, 3); ctx.fill();
     ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(1, -7 + rightLegY, 8.5, 6, 2.5);
-    ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(1, -2.5 + rightLegY, 8.5, 2);
+    ctx.beginPath(); ctx.roundRect(1, -8 + rightLegY, 8.5, 6.5, 2.5); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(1, -3 + rightLegY, 8.5, 2);
+
+    const leftArmY = -swing * 5;
+    const rightArmY = swing * 5;
+
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath(); ctx.roundRect(-14.5, -43 + leftArmY, 5, 8.5, 2); ctx.fill();
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath(); ctx.roundRect(-14, -34.5 + leftArmY, 4.5, 7.5, 2); ctx.fill();
+
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath(); ctx.roundRect(9.5, -43 + rightArmY, 5, 8.5, 2); ctx.fill();
+    ctx.fillStyle = '#fed7aa';
+    ctx.beginPath(); ctx.roundRect(9.5, -34.5 + rightArmY, 4.5, 7.5, 2); ctx.fill();
 
     ctx.fillStyle = '#1d4ed8';
-    ctx.beginPath();
-    ctx.roundRect(-10.5, -42, 21, 22, 5);
-    ctx.fill();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-2, -41, 4, 20);
+    ctx.beginPath(); ctx.roundRect(-10.5, -44, 21, 23, 5); ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-8, -40, 2.2, 18);
-    ctx.fillRect(5.8, -40, 2.2, 18);
-    ctx.fillRect(-10.5, -22.5, 21, 2.5);
+    ctx.fillRect(-8, -42, 2.2, 19);
+    ctx.fillRect(5.8, -42, 2.2, 19);
 
-    const leftArmY = -swing * 4.5;
-    const rightArmY = swing * 4.5;
-
-    ctx.fillStyle = '#2563eb';
-    ctx.beginPath(); ctx.roundRect(-14.5, -41 + leftArmY, 5, 8, 2); ctx.fill();
-    ctx.fillStyle = '#fed7aa';
-    ctx.beginPath(); ctx.roundRect(-14, -33 + leftArmY, 4.5, 7, 2); ctx.fill();
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath(); ctx.arc(-11.8, -25.5 + leftArmY, 3, 0, Math.PI * 2); ctx.fill();
-
-    ctx.fillStyle = '#2563eb';
-    ctx.beginPath(); ctx.roundRect(9.5, -41 + rightArmY, 5, 8, 2); ctx.fill();
-    ctx.fillStyle = '#fed7aa';
-    ctx.beginPath(); ctx.roundRect(9.5, -33 + rightArmY, 4.5, 7, 2); ctx.fill();
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath(); ctx.arc(11.8, -25.5 + rightArmY, 3, 0, Math.PI * 2); ctx.fill();
-
-    ctx.fillStyle = '#fed7aa';
-    ctx.beginPath();
-    ctx.arc(0, -49, 8.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath(); ctx.roundRect(-8, -42, 16, 17, 4.5); ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-4.5, -34, 9, 2.8);
 
     ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(0, -50, 9.2, Math.PI * 0.85, Math.PI * 2.15);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(0, -51, 9.2, 0, Math.PI * 2); ctx.fill();
 
     ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(0, -51.5, 9.2, Math.PI, 0);
-    ctx.fill();
-
+    ctx.beginPath(); ctx.arc(0, -52.5, 9.2, Math.PI, 0); ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0, -51.5, 6.2, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.fill();
-    ctx.strokeStyle = '#2563eb';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, -52.5, 3, Math.PI, 0);
-    ctx.stroke();
-
+    ctx.beginPath(); ctx.arc(0, -52.5, 5.8, Math.PI * 1.15, Math.PI * 1.85); ctx.fill();
     ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.ellipse(0, -51.5, 10.5, 2.6, 0, 0, Math.PI);
-    ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, -52, 10.2, 2.6, 0, 0, Math.PI); ctx.fill();
 
     ctx.restore();
 }
@@ -755,17 +899,20 @@ function render3DWorld(now) {
     const h = worldCanvas.height;
     if (!w || !h) return;
 
-    const horizonY = Math.round(h * 0.34);
+    const horizonY = Math.round(h * 0.16);
 
+    // 1. 하늘
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-    skyGrad.addColorStop(0, '#0284c7');
+    skyGrad.addColorStop(0, '#0c4a6e');
     skyGrad.addColorStop(1, '#7dd3fc');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, w, horizonY);
 
+    // 2. 잔디/공원 지면
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-    groundGrad.addColorStop(0, '#4ade80');
-    groundGrad.addColorStop(1, '#16a34a');
+    groundGrad.addColorStop(0, '#6ee7b7');
+    groundGrad.addColorStop(0.3, '#34d399');
+    groundGrad.addColorStop(1, '#10b981');
     ctx.fillStyle = groundGrad;
     ctx.fillRect(0, horizonY, w, h - horizonY);
 
@@ -774,74 +921,63 @@ function render3DWorld(now) {
     ctx.rect(0, horizonY, w, h - horizonY);
     ctx.clip();
 
-    const step = 45;
-    const gx0 = Math.floor((trainer.x - 320) / step) * step;
-    const gz0 = Math.floor((trainer.z - 320) / step) * step;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.lineWidth = 1;
-    for (let gx = gx0; gx <= trainer.x + 320; gx += step) {
-        const seg = clipSegmentNear({ x: gx, z: trainer.z - 320 }, { x: gx, z: trainer.z + 320 }, 6);
-        if (seg) {
-            const p1 = projectFromCameraLocal(seg[0], w, h);
-            const p2 = projectFromCameraLocal(seg[1], w, h);
-            if (p1 && p2) { ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke(); }
-        }
-    }
-    for (let gz = gz0; gz <= trainer.z + 320; gz += step) {
-        const seg = clipSegmentNear({ x: trainer.x - 320, z: gz }, { x: trainer.x + 320, z: gz }, 6);
-        if (seg) {
-            const p1 = projectFromCameraLocal(seg[0], w, h);
-            const p2 = projectFromCameraLocal(seg[1], w, h);
-            if (p1 && p2) { ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke(); }
-        }
+    const city = getStreamingCityObjects();
+    const activeRoads = realRoads.length > 0 ? [...city.roads, ...realRoads] : city.roads;
+    const activeBuildings = realBuildings.length > 0 ? [...city.buildings, ...realBuildings] : city.buildings;
+
+    // 3. 도로망 (노란 갓길 경계 + 아스팔트 도로 + 중앙선)
+    activeRoads.forEach(road => {
+        drawRoadRibbon(road.pts, road.width * 0.68, '#fef08a', null, w, h);
+    });
+    activeRoads.forEach(road => {
+        drawRoadRibbon(road.pts, road.width * 0.50, '#1e3a5f', null, w, h);
+        drawRoadRibbon(road.pts, 0.45, 'rgba(255,255,255,0.4)', null, w, h);
+    });
+
+    // 4. 내가 달릴 황금 네비게이션 코스
+    if (routeWorldPts.length >= 2) {
+        drawRoadRibbon(routeWorldPts, 8.2, '#ca8a04', null, w, h);
+        drawRoadRibbon(routeWorldPts, 5.8, '#facc15', '#fef08a', w, h);
     }
 
-    for (let i = 0; i < routeWorldPts.length - 1; i++) {
-        const a = routeWorldPts[i];
-        const b = routeWorldPts[i + 1];
-        const seg = clipSegmentNear(a, b, 6);
-        if (!seg) continue;
+    // 5. 가는 길 양옆에 끊임없이 생성되는 3D 건물 & 부지 패드
+    const palettes = [
+        { side: 'rgba(30, 58, 95, 0.62)', roof: 'rgba(224, 242, 254, 0.92)' },
+        { side: 'rgba(51, 65, 85, 0.65)', roof: 'rgba(241, 245, 249, 0.94)' },
+        { side: 'rgba(15, 118, 110, 0.58)', roof: 'rgba(204, 251, 241, 0.92)' },
+        { side: 'rgba(67, 56, 202, 0.52)', roof: 'rgba(224, 231, 255, 0.92)' }
+    ];
 
-        const [c1, c2] = seg;
-        const dx = c2.rx - c1.rx;
-        const dz = c2.rz - c1.rz;
-        const len = Math.hypot(dx, dz) || 1;
-        const nx = (-dz / len) * 8.5;
-        const nz = (dx / len) * 8.5;
+    // 깊이 정렬 (멀리 있는 건물부터 그려 겹침 자연스럽게 처리)
+    const sortedBlds = activeBuildings.map(bld => {
+        const cx = bld.poly.reduce((s, p) => s + p.x, 0) / bld.poly.length;
+        const cz = bld.poly.reduce((s, p) => s + p.z, 0) / bld.poly.length;
+        const loc = toCameraLocal(cx, 0, cz);
+        return { bld, rz: loc.rz };
+    }).filter(item => item.rz > 8 && item.rz < 320).sort((a, b) => b.rz - a.rz);
 
-        const q1 = projectFromCameraLocal({ rx: c1.rx + nx, dy: c1.dy, rz: c1.rz + nz }, w, h);
-        const q2 = projectFromCameraLocal({ rx: c2.rx + nx, dy: c2.dy, rz: c2.rz + nz }, w, h);
-        const q3 = projectFromCameraLocal({ rx: c2.rx - nx, dy: c2.dy, rz: c2.rz - nz }, w, h);
-        const q4 = projectFromCameraLocal({ rx: c1.rx - nx, dy: c1.dy, rz: c1.rz - nz }, w, h);
-
-        if (q1 && q2 && q3 && q4) {
-            ctx.beginPath();
-            ctx.moveTo(q1.sx, q1.sy);
-            ctx.lineTo(q2.sx, q2.sy);
-            ctx.lineTo(q3.sx, q3.sy);
-            ctx.lineTo(q4.sx, q4.sy);
-            ctx.closePath();
-            ctx.fillStyle = '#facc15';
-            ctx.fill();
-            ctx.strokeStyle = '#eab308';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-        }
-    }
-
-    worldBuildings.forEach(bld => {
-        const basePts = bld.poly.map(p => project3D(p.x, 0, p.z, w, h));
+    sortedBlds.forEach(({ bld }) => {
+        const padPts = bld.poly.map(p => project3D(p.x, 0, p.z, w, h));
         const topPts = bld.poly.map(p => project3D(p.x, bld.height, p.z, w, h));
-        if (!basePts.every(Boolean) || !topPts.every(Boolean)) return;
+        if (!padPts.every(Boolean) || !topPts.every(Boolean)) return;
 
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
-        ctx.strokeStyle = 'rgba(71, 85, 105, 0.7)';
-        ctx.lineWidth = 1;
-        for (let i = 0; i < basePts.length; i++) {
-            const j = (i + 1) % basePts.length;
+        // 보도블록 건물 부지 패드
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(padPts[0].sx, padPts[0].sy);
+        padPts.slice(1).forEach(p => ctx.lineTo(p.sx, p.sy));
+        ctx.closePath();
+        ctx.fill();
+
+        const pal = palettes[bld.style || 0];
+        ctx.fillStyle = pal.side;
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < padPts.length; i++) {
+            const j = (i + 1) % padPts.length;
             ctx.beginPath();
-            ctx.moveTo(basePts[i].sx, basePts[i].sy);
-            ctx.lineTo(basePts[j].sx, basePts[j].sy);
+            ctx.moveTo(padPts[i].sx, padPts[i].sy);
+            ctx.lineTo(padPts[j].sx, padPts[j].sy);
             ctx.lineTo(topPts[j].sx, topPts[j].sy);
             ctx.lineTo(topPts[i].sx, topPts[i].sy);
             ctx.closePath();
@@ -849,7 +985,7 @@ function render3DWorld(now) {
             ctx.stroke();
         }
 
-        ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+        ctx.fillStyle = pal.roof;
         ctx.beginPath();
         ctx.moveTo(topPts[0].sx, topPts[0].sy);
         topPts.slice(1).forEach(p => ctx.lineTo(p.sx, p.sy));
@@ -858,46 +994,107 @@ function render3DWorld(now) {
         ctx.stroke();
     });
 
+    // 6. 가로수 & 포켓스톱 마커
+    city.trees.forEach(tr => {
+        const g = project3D(tr.x, 0, tr.z, w, h);
+        const top = project3D(tr.x, 9, tr.z, w, h);
+        if (!g || !top || g.depth > 280) return;
+        const r = Math.max(3, g.scale * 4.2);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(g.sx - r * 0.25, top.sy, r * 0.5, g.sy - top.sy);
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.arc(top.sx, top.sy, r, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    city.pokestops.forEach((ps, idx) => {
+        const g = project3D(ps.x, 0, ps.z, w, h);
+        const top = project3D(ps.x, 16 + Math.sin(now * 0.004 + idx) * 2, ps.z, w, h);
+        if (!g || !top || g.depth > 280) return;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(g.sx, g.sy); ctx.lineTo(top.sx, top.sy); ctx.stroke();
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.moveTo(top.sx, top.sy - 7); ctx.lineTo(top.sx + 6, top.sy);
+        ctx.lineTo(top.sx, top.sy + 7); ctx.lineTo(top.sx - 6, top.sy);
+        ctx.closePath(); ctx.fill();
+    });
+
     ctx.restore();
 
+    // 7. 목표 포켓몬 + 화면 밖일 때 방향 화살표 안내
     pokeScreenHitBox = null;
     if (targetPokemon) {
         const tw = latLngToWorld(targetPokemon.lat, targetPokemon.lng);
         const groundP = project3D(tw.x, 0, tw.z, w, h);
-        const p = project3D(tw.x, 12 + Math.sin(now * 0.005) * 2.5, tw.z, w, h);
-        if (p && targetSpriteImg.complete && targetSpriteImg.naturalWidth > 0) {
-            const sz = Math.max(46, Math.min(92, p.scale * 22));
+        const p = project3D(tw.x, 10 + Math.sin(now * 0.005) * 2.5, tw.z, w, h);
+        if (p && p.sx >= 0 && p.sx <= w && p.sy >= horizonY && p.sy <= h && targetSpriteImg.complete && targetSpriteImg.naturalWidth > 0) {
+            const sz = Math.max(50, Math.min(92, p.scale * 24));
             const drawX = p.sx - sz / 2;
             const drawY = p.sy - sz / 2;
 
             if (groundP) {
                 ctx.strokeStyle = '#facc15';
-                ctx.lineWidth = 2.5;
+                ctx.lineWidth = 2.8;
                 ctx.beginPath();
-                ctx.ellipse(groundP.sx, groundP.sy, sz * 0.38, sz * 0.14, 0, 0, Math.PI * 2);
+                ctx.ellipse(groundP.sx, groundP.sy, sz * 0.4, sz * 0.15, 0, 0, Math.PI * 2);
                 ctx.stroke();
             }
 
             ctx.drawImage(targetSpriteImg, drawX, drawY, sz, sz);
             pokeScreenHitBox = { x: drawX, y: drawY, w: sz, h: sz };
 
-            if (getDistanceToTargetPokemon() <= 65) {
-                ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+            if (getDistanceToTargetPokemon() <= 90) {
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
                 ctx.beginPath();
-                ctx.roundRect(p.sx - 44, drawY - 22, 88, 18, 9);
+                ctx.roundRect(p.sx - 48, drawY - 22, 96, 19, 9.5);
                 ctx.fill();
                 ctx.fillStyle = '#fde047';
-                ctx.font = 'bold 10px "Noto Sans KR", sans-serif';
+                ctx.font = 'bold 11px "Noto Sans KR", sans-serif';
                 ctx.textAlign = 'center';
-                ctx.fillText('👆 터치해서 포획!', p.sx, drawY - 10);
+                ctx.fillText('👆 터치해서 포획!', p.sx, drawY - 9);
             }
+        } else {
+            // 목표 포켓몬이 화면 밖에 있을 때 상단 거리/방향 레이더 배지 표시
+            const distM = Math.round(getDistanceToTargetPokemon());
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.beginPath();
+            ctx.roundRect(12, 42, 136, 24, 12);
+            ctx.fill();
+            ctx.fillStyle = '#fde047';
+            ctx.font = 'bold 11px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(`🎯 목표까지 ${distM}m`, 22, 58);
         }
     }
 
+    // 8. 트레이너 (쿼터뷰 화면 하단 중앙에 항상 선명하게 표시)
     const tp = project3D(trainer.x, 0, trainer.z, w, h);
-    if (tp) {
-        draw3DTrainer(tp.sx, tp.sy, trainer.walkCycle, trainer.moving);
-    }
+    const tx = tp ? tp.sx : w * 0.5;
+    const ty = tp ? tp.sy : h * 0.76;
+    drawPoGoTrainer(tx, ty, trainer.walkCycle, trainer.moving, now);
+
+    // 9. 우측 상단 나침반(시점 정면 복귀) 버튼
+    const btnX = w - 32;
+    const btnY = 62;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.beginPath();
+    ctx.arc(btnX, btnY, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(btnX, btnY);
+    ctx.rotate(-camYaw);
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(4, 0); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(4, 0); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill();
+    ctx.restore();
 }
 
 const loadModal = document.getElementById('loadModal');
