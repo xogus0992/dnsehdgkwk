@@ -56,29 +56,35 @@
                     </div>
                 </div>
 
-                <!-- [추가] 뷰 전환 바 (분할 / 3D 포켓몬 세상 / 2D 지도) -->
-                <div class="view-switch-bar">
+                <!-- 버튼 클릭 가로 슬라이드 전환 바 -->
+                <div class="slide-nav-bar">
                     <div id="targetPokeLabel" class="target-pill">🎯 목표: 피카츄</div>
-                    <div class="view-tabs">
-                        <button type="button" id="btnViewSplit" class="view-tab active">분할</button>
-                        <button type="button" id="btnViewWorld" class="view-tab">3D세상</button>
-                        <button type="button" id="btnViewMap" class="view-tab">지도</button>
+                    <div class="slide-btn-group">
+                        <button type="button" id="btnSlideMap" class="slide-tab-btn active">🗺️ 러닝 지도</button>
+                        <button type="button" id="btnSlideWorld" class="slide-tab-btn">🎮 포켓몬 월드 →</button>
                     </div>
                 </div>
 
-                <!-- [추가] 3D 포켓몬 세상 + 실시간 지도 통합 스테이지 -->
-                <div class="stage-stack">
-                    <div id="worldPane" class="world-container">
-                        <canvas id="worldCanvas"></canvas>
-                        <div class="world-badge">노란 네비게이션 길을 따라 달리세요!</div>
-                        <div id="joystickZone" class="joystick-zone">
-                            <div id="joystickKnob" class="joystick-knob">이동</div>
+                <!-- 가로 슬라이드 뷰포트 -->
+                <div class="slide-viewport">
+                    <div id="slideTrack" class="slide-track">
+                        <!-- 페이지 1: 실시간 GPS 러닝 지도 -->
+                        <div class="slide-page">
+                            <div class="map-container">
+                                <div id="map"></div>
+                                <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
+                                <button type="button" id="btnQuickToWorld" class="floating-slide-btn">포켓몬 월드 보기 →</button>
+                            </div>
                         </div>
-                    </div>
 
-                    <div id="mapPane" class="map-container">
-                        <div id="map"></div>
-                        <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
+                        <!-- 페이지 2: 무한 평야 + 실제 주변 건물 + 3D 트레이너 월드 -->
+                        <div class="slide-page">
+                            <div id="worldPane" class="world-container">
+                                <canvas id="worldCanvas"></canvas>
+                                <div id="worldBuildingStatus" class="world-badge">GPS 이동에 맞춰 달립니다 · 도착 후 포켓몬을 클릭하세요!</div>
+                                <button type="button" id="btnQuickToMap" class="floating-slide-btn left">← 지도로 돌아가기</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -90,14 +96,14 @@
                         <span class="material-icons">download</span>
                     </button>
                     <button id="btnStart" class="start-btn">RUN</button>
-                    <button id="btnSimStart" class="sim-btn" title="실내 자동 러닝 테스트">👟자동</button>
+                    <button id="btnSimStart" class="sim-btn" title="실내 테스트용 자동 이동">👟자동</button>
                 </div>
 
                 <div id="controlRunning" class="control-group hidden">
                     <button id="btnPause" class="action-btn pause">
                         <span class="material-icons">pause</span>
                     </button>
-                    <button id="btnToggleSim" class="sim-btn">👟시뮬</button>
+                    <button id="btnToggleSim" class="sim-btn">👟자동</button>
                     <button id="btnStopRun" class="action-btn stop">
                         <span class="material-icons">stop</span>
                     </button>
@@ -113,16 +119,16 @@
                 </div>
             </div>
 
-            <!-- [추가] 포켓몬 조우 & 포획 오버레이 -->
+            <!-- 포켓몬 조우 & 포획 후 도감 등록 오버레이 -->
             <div id="encounterOverlay" class="encounter-overlay hidden">
                 <div class="enc-top">
                     <button type="button" id="btnCloseEncounter" class="enc-back-btn">🏃 러닝 복귀</button>
-                    <span class="enc-goal-tag">🎯 목표 지점 도착!</span>
+                    <span class="enc-goal-tag">🎯 야생 포켓몬 조우!</span>
                 </div>
                 <div class="enc-center">
                     <div class="enc-title"><span id="encName">피카츄</span> · CP <span id="encCp">580</span></div>
                     <img id="encImg" src="" alt="" class="enc-sprite">
-                    <p id="encMsg" class="enc-msg">몬스터볼을 눌러 포획하세요!</p>
+                    <p id="encMsg" class="enc-msg">몬스터볼을 눌러 포획 후 도감에 등록하세요!</p>
                 </div>
                 <div class="enc-bottom">
                     <button type="button" id="btnUseBerry" class="enc-item-btn">🍓 열매(<span id="berryCount">5</span>)</button>
