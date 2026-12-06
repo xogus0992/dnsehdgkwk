@@ -20,7 +20,7 @@ let targetDistance = 0;
 let startTargetKm = 0;
 let lastPos = null;
 
-// 포켓몬 월드 & 스트리밍 도시 오브젝트 상태
+// 포켓몬 월드 & 도로·네비 통합 상태
 let routeLatLngs = [];
 let routeWorldPts = [];
 let realRoads = [];
@@ -30,11 +30,17 @@ let autoEncounterTriggered = false;
 let isSimulating = false;
 let simProgressM = 0;
 
-// 트레이너 및 쿼터뷰 카메라 상태
+// 카카오 로드뷰 객체
+let kakaoRoadview = null;
+let kakaoRvClient = null;
+let lastRvLatLng = null;
+
+// 트레이너 및 자유 시점 카메라 상태
 let trainer = { x: 0, z: 0, facing: 0, walkCycle: 0, moving: false, lastMoveAt: 0 };
 let camYaw = 0;
 let targetCamYaw = 0;
 let autoAlignCam = true;
+let isUserDragging = false;
 let pokeScreenHitBox = null;
 let bag = { ball: 20, berry: 5, berryActive: false };
 
@@ -63,6 +69,7 @@ const els = {
 
 window.addEventListener('load', () => {
     initMap();
+    initKakaoRoadview();
     setupGeolocation();
     setupSlideNavigation();
     setupCanvasControls();
@@ -74,6 +81,39 @@ window.addEventListener('load', () => {
         else alert("로그인이 필요합니다. 로그인 페이지로 이동해주세요.");
     });
 });
+
+function initKakaoRoadview() {
+    const rvContainer = document.getElementById('kakaoRoadview');
+    const statusEl = document.getElementById('worldBuildingStatus');
+    if (window.kakao && window.kakao.maps && rvContainer) {
+        try {
+            kakaoRoadview = new kakao.maps.Roadview(rvContainer);
+            kakaoRvClient = new kakao.maps.RoadviewClient();
+            if (statusEl) statusEl.innerText = '🏙️ 카카오 로드뷰 + 3D 네비 도로 연동 완료 (드래그로 시점 회전)';
+        } catch (e) {
+            if (statusEl) statusEl.innerText = '🎮 3D 네비 도로 월드 (마우스 드래그로 360° 주변 회전)';
+        }
+    } else if (statusEl) {
+        statusEl.innerText = '🎮 3D 네비 도로 월드 (마우스 드래그로 360° 주변 회전)';
+    }
+}
+
+function updateKakaoRoadviewPosition(lat, lng) {
+    if (!kakaoRoadview || !kakaoRvClient || !window.kakao?.maps) return;
+    if (lastRvLatLng && Math.hypot(lat - lastRvLatLng[0], lng - lastRvLatLng[1]) < 0.00018) return;
+    lastRvLatLng = [lat, lng];
+
+    const pos = new kakao.maps.LatLng(lat, lng);
+    kakaoRvClient.getNearestPanoId(pos, 60, (panoId) => {
+        const rvEl = document.getElementById('kakaoRoadview');
+        if (panoId) {
+            kakaoRoadview.setPanoId(panoId, pos);
+            if (rvEl) rvEl.style.opacity = '0.35';
+        } else {
+            if (rvEl) rvEl.style.opacity = '0';
+        }
+    });
+}
 
 function latLngToWorld(lat, lng) {
     const origin = routeLatLngs.length > 0
@@ -136,7 +176,6 @@ function initMap() {
     }, 250);
 }
 
-// 실제 주변 도로/건물 로드 (무료 Overpass API) + 무한 절차적 도시 생성기 보조
 async function loadRealCityFeatures(centerLat, centerLng) {
     try {
         const query = `[out:json][timeout:6];(way["highway"~"primary|secondary|tertiary|residential|footway|pedestrian"](around:500,${centerLat},${centerLng});way["building"](around:450,${centerLat},${centerLng}););out body;>;out skel qt;`;
@@ -152,10 +191,10 @@ async function loadRealCityFeatures(centerLat, centerLng) {
                 if (el.type === 'way' && Array.isArray(el.nodes) && el.nodes.length >= 2) {
                     const pts = el.nodes.map(nid => nodes.get(nid)).filter(Boolean).map(pt => latLngToWorld(pt.lat, pt.lng));
                     if (el.tags?.highway && pts.length >= 2) {
-                        roads.push({ pts, width: 10 });
+                        roads.push({ pts, width: 11 });
                     } else if (el.tags?.building && pts.length >= 3) {
                         const levels = parseInt(el.tags['building:levels']) || (2 + (el.id % 4));
-                        blds.push({ poly: pts, height: Math.min(36, levels * 6.5), style: el.id % 4 });
+                        blds.push({ poly: pts, height: Math.min(34, levels * 6), style: el.id % 4 });
                     }
                 }
             });
@@ -163,11 +202,6 @@ async function loadRealCityFeatures(centerLat, centerLng) {
             realBuildings = blds.slice(0, 50);
         }
     } catch (e) {}
-
-    const statusEl = document.getElementById('worldBuildingStatus');
-    if (statusEl) {
-        statusEl.innerText = '🧭 쿼터뷰 월드 · 우측 상단 🧭 버튼으로 정면 시점 복귀!';
-    }
 }
 
 function checkLocalStorage() {
@@ -196,14 +230,16 @@ function checkLocalStorage() {
                 targetCamYaw = initYaw;
             }
             loadRealCityFeatures(routeLatLngs[0][0], routeLatLngs[0][1]);
+            updateKakaoRoadviewPosition(routeLatLngs[0][0], routeLatLngs[0][1]);
         }
         if (els.dist) els.dist.innerText = startTargetKm.toFixed(2);
     } else {
         startTargetKm = 0;
         targetDistance = 0;
         if (els.dist) els.dist.innerText = "0.00";
-        routeWorldPts = [{ x: 0, z: -30 }, { x: 0, z: 500 }];
+        routeWorldPts = [{ x: 0, z: -20 }, { x: 0, z: 360 }];
         loadRealCityFeatures(37.5665, 126.9780);
+        updateKakaoRoadviewPosition(37.5665, 126.9780);
     }
 
     if (savedPoke) {
@@ -212,8 +248,16 @@ function checkLocalStorage() {
         const endLL = routeLatLngs[routeLatLngs.length - 1];
         targetPokemon = { id: 25, name: '피카츄', tier: 'NORMAL', cp: 600, hp: 130, atk: 24, lat: endLL[0], lng: endLL[1] };
     } else {
-        const frontLL = worldToLatLng(0, 65);
-        targetPokemon = { id: 59, name: '윈디', tier: 'RARE', cp: 1456, hp: 170, atk: 32, lat: frontLL[0], lng: frontLL[1] };
+        const frontLL = worldToLatLng(0, 75);
+        targetPokemon = { id: 94, name: '팬텀', tier: 'EPIC', cp: 1570, hp: 165, atk: 34, lat: frontLL[0], lng: frontLL[1] };
+    }
+
+    // 목표 포켓몬 위치를 경로의 끝점(도로 끝)에 정확히 일치시켜 도로와 네비, 목적지가 하나로 이어지게 함
+    if (targetPokemon && routeWorldPts.length >= 2) {
+        const endPt = routeWorldPts[routeWorldPts.length - 1];
+        const endLL = worldToLatLng(endPt.x, endPt.z);
+        targetPokemon.lat = endLL[0];
+        targetPokemon.lng = endLL[1];
     }
 
     if (targetPokemon) {
@@ -248,6 +292,7 @@ function updatePosition(pos) {
         if (!coursePolyline) {
             map.setView(latlng, 17);
             loadRealCityFeatures(latlng[0], latlng[1]);
+            updateKakaoRoadviewPosition(latlng[0], latlng[1]);
         }
     }
     if (isRunning && !isSimulating) map.panTo(latlng, { animate: true, duration: 0.4 });
@@ -268,7 +313,7 @@ function processRunningData(pos) {
             const dz = w.z - trainer.z;
             if (Math.hypot(dx, dz) > 0.1) {
                 trainer.facing = Math.atan2(dx, dz);
-                if (autoAlignCam) targetCamYaw = trainer.facing;
+                if (autoAlignCam && !isUserDragging) targetCamYaw = trainer.facing;
             }
             trainer.x = w.x;
             trainer.z = w.z;
@@ -278,6 +323,7 @@ function processRunningData(pos) {
             totalDistance += dist;
             currentSegment.push(currentLatLng);
             updatePolyline();
+            updateKakaoRoadviewPosition(currentLatLng[0], currentLatLng[1]);
             lastPos = currentLatLng;
         } else {
             trainer.moving = false;
@@ -298,7 +344,8 @@ function advanceTrainerBySimulation(nx, nz, stepM) {
     const dz = nz - trainer.z;
     if (Math.hypot(dx, dz) > 0.05) {
         trainer.facing = Math.atan2(dx, dz);
-        if (autoAlignCam) targetCamYaw = trainer.facing;
+        // 사용자가 마우스로 시점을 돌렸으면 강제로 되돌리지 않음
+        if (autoAlignCam && !isUserDragging) targetCamYaw = trainer.facing;
     }
     trainer.x = nx;
     trainer.z = nz;
@@ -312,6 +359,7 @@ function advanceTrainerBySimulation(nx, nz, stepM) {
         updatePolyline();
         userMarker.setLatLng(ll);
         map.panTo(ll, { animate: false });
+        updateKakaoRoadviewPosition(ll[0], ll[1]);
         updateUI(3.2);
     }
     checkTargetPokemonArrival();
@@ -325,7 +373,7 @@ function getDistanceToTargetPokemon() {
 
 function checkTargetPokemonArrival() {
     if (!targetPokemon || autoEncounterTriggered) return;
-    if (getDistanceToTargetPokemon() <= 35) {
+    if (getDistanceToTargetPokemon() <= 30) {
         autoEncounterTriggered = true;
         isSimulating = false;
         trainer.moving = false;
@@ -333,72 +381,89 @@ function checkTargetPokemonArrival() {
     }
 }
 
-// 캔버스 드래그 회전 + 우측 상단 나침반(시점 정렬) 버튼 + 포켓몬 직접 터치 포획
+// 이동 중에도 마우스/터치로 360도 부드럽게 주변을 둘러볼 수 있는 시점 컨트롤
 function setupCanvasControls() {
     const canvas = document.getElementById('worldCanvas');
-    let dragging = false;
+    if (!canvas) return;
+    canvas.style.touchAction = 'none';
+    canvas.style.cursor = 'grab';
+
     let lastClientX = 0;
     let movedPx = 0;
 
-    canvas?.addEventListener('pointerdown', (e) => {
+    const handleStart = (clientX, clientY) => {
         const rect = canvas.getBoundingClientRect();
         const scaleX = canvas.width / rect.width;
         const scaleY = canvas.height / rect.height;
-        const cx = (e.clientX - rect.left) * scaleX;
-        const cy = (e.clientY - rect.top) * scaleY;
+        const cx = (clientX - rect.left) * scaleX;
+        const cy = (clientY - rect.top) * scaleY;
 
-        // 우측 상단 나침반 버튼 클릭 시 진행 방향 + 포켓몬 방향으로 카메라 즉시 정렬
-        if (cx >= canvas.width - 54 && cy >= 38 && cy <= 86) {
+        // 우측 상단 나침반 버튼 클릭 시 진행 방향으로 카메라 복귀
+        if (cx >= canvas.width - 56 && cy >= 36 && cy <= 88) {
             autoAlignCam = true;
-            if (targetPokemon) {
-                const tw = latLngToWorld(targetPokemon.lat, targetPokemon.lng);
-                targetCamYaw = Math.atan2(tw.x - trainer.x, tw.z - trainer.z);
-            } else {
-                targetCamYaw = trainer.facing;
-            }
+            isUserDragging = false;
+            targetCamYaw = trainer.facing;
             return;
         }
 
-        dragging = true;
-        lastClientX = e.clientX;
+        isUserDragging = true;
+        lastClientX = clientX;
         movedPx = 0;
-    });
+        canvas.style.cursor = 'grabbing';
+    };
 
-    window.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - lastClientX;
+    const handleMove = (clientX) => {
+        if (!isUserDragging) return;
+        const dx = clientX - lastClientX;
         movedPx += Math.abs(dx);
-        if (movedPx > 6) {
-            autoAlignCam = false;
-            targetCamYaw += dx * 0.009;
-            camYaw = targetCamYaw;
-        }
-        lastClientX = e.clientX;
-    });
+        autoAlignCam = false;
+        camYaw += dx * 0.011;
+        targetCamYaw = camYaw;
+        lastClientX = clientX;
+    };
 
-    window.addEventListener('pointerup', (e) => {
-        if (!dragging) return;
-        dragging = false;
+    const handleEnd = (clientX, clientY) => {
+        if (!isUserDragging) return;
+        isUserDragging = false;
+        canvas.style.cursor = 'grab';
 
-        if (movedPx < 8 && targetPokemon && pokeScreenHitBox && canvas) {
+        if (movedPx < 8 && targetPokemon && pokeScreenHitBox) {
             const rect = canvas.getBoundingClientRect();
             const scaleX = canvas.width / rect.width;
             const scaleY = canvas.height / rect.height;
-            const cx = (e.clientX - rect.left) * scaleX;
-            const cy = (e.clientY - rect.top) * scaleY;
+            const cx = (clientX - rect.left) * scaleX;
+            const cy = (clientY - rect.top) * scaleY;
 
             const { x, y, w, h } = pokeScreenHitBox;
-            if (cx >= x - 22 && cx <= x + w + 22 && cy >= y - 22 && cy <= y + h + 22) {
+            if (cx >= x - 24 && cx <= x + w + 24 && cy >= y - 24 && cy <= y + h + 24) {
                 const distM = getDistanceToTargetPokemon();
-                if (distM <= 90) {
+                if (distM <= 95) {
                     isSimulating = false;
                     trainer.moving = false;
                     openEncounterModal(targetPokemon);
                 } else {
-                    alert(`포켓몬까지 약 ${Math.round(distM)}m 남았습니다! 조금 더 가까이 이동해 주세요.`);
+                    alert(`포켓몬까지 약 ${Math.round(distM)}m 남았습니다! 길을 따라 조금 더 이동해 주세요.`);
                 }
             }
         }
+    };
+
+    canvas.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        handleStart(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', (e) => handleMove(e.clientX));
+    window.addEventListener('mouseup', (e) => handleEnd(e.clientX, e.clientY));
+
+    canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) handleStart(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) handleMove(e.touches[0].clientX);
+    }, { passive: true });
+    window.addEventListener('touchend', (e) => {
+        const t = e.changedTouches[0];
+        if (t) handleEnd(t.clientX, t.clientY);
     });
 }
 
@@ -446,13 +511,14 @@ function startRunSession(simMode = false) {
     isPaused = false;
     isSimulating = simMode;
     autoAlignCam = true;
+    isUserDragging = false;
     simProgressM = 0;
     autoEncounterTriggered = false;
     trainer.x = 0;
     trainer.z = 0;
 
     if (simMode && routeWorldPts.length < 2) {
-        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 65 };
+        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 75 };
         routeWorldPts = [{ x: 0, z: 0 }, tw];
         const initYaw = Math.atan2(tw.x, tw.z);
         trainer.facing = initYaw;
@@ -483,9 +549,8 @@ function startRunSession(simMode = false) {
 els.btnStart?.addEventListener('click', () => startRunSession(false));
 document.getElementById('btnSimStart')?.addEventListener('click', () => startRunSession(true));
 document.getElementById('btnToggleSim')?.addEventListener('click', () => {
-    autoAlignCam = true;
     if (!isSimulating && routeWorldPts.length < 2) {
-        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 65 };
+        const tw = targetPokemon ? latLngToWorld(targetPokemon.lat, targetPokemon.lng) : { x: 0, z: 75 };
         routeWorldPts = [{ x: trainer.x, z: trainer.z }, tw];
     }
     isSimulating = !isSimulating;
@@ -571,6 +636,19 @@ function openEncounterModal(wp) {
     document.getElementById('encImg').src = getPokeSprite(wp.id);
     document.getElementById('berryCount').innerText = bag.berry;
     document.getElementById('ballCount').innerText = bag.ball;
+
+    const encRvBg = document.getElementById('encRoadviewBg');
+    if (encRvBg && window.kakao?.maps) {
+        try {
+            const rv = new kakao.maps.Roadview(encRvBg);
+            const rvc = new kakao.maps.RoadviewClient();
+            const pos = new kakao.maps.LatLng(wp.lat, wp.lng);
+            rvc.getNearestPanoId(pos, 70, (panoId) => {
+                if (panoId) rv.setPanoId(panoId, pos);
+            });
+        } catch (e) {}
+    }
+
     document.getElementById('encounterOverlay')?.classList.remove('hidden');
 }
 
@@ -617,7 +695,7 @@ document.getElementById('btnThrowBall')?.addEventListener('click', () => {
 });
 
 // =========================================================================
-// 넓은 상공 쿼터뷰 + 무한 스트리밍 도시 건물/가로수/도로 렌더러
+// 길 위에 딱 겹쳐 깔리는 황금 네비 도로 + 360도 자유 시점 렌더러
 // =========================================================================
 const worldCanvas = document.getElementById('worldCanvas');
 const ctx = worldCanvas.getContext('2d');
@@ -625,11 +703,11 @@ const ctx = worldCanvas.getContext('2d');
 function resizeWorldCanvas() {
     const pane = document.getElementById('worldPane');
     if (!pane || !worldCanvas) return;
-    worldCanvas.width = pane.clientWidth || 400;
-    worldCanvas.height = pane.clientHeight || 320;
+    const rect = pane.getBoundingClientRect();
+    worldCanvas.width = Math.max(300, Math.round(rect.width || pane.clientWidth || 393));
+    worldCanvas.height = Math.max(200, Math.round(rect.height || pane.clientHeight || 320));
 }
 
-// 넓은 상공 쿼터뷰 카메라 (지평선을 높이고 시야를 넓혀 주변 건물과 길 전체가 한눈에 보임)
 function toCameraLocal(wx, wy, wz) {
     const dx = wx - trainer.x;
     const dz = wz - trainer.z;
@@ -637,19 +715,19 @@ function toCameraLocal(wx, wy, wz) {
     const sinY = Math.sin(camYaw);
     const rx = dx * cosY - dz * sinY;
     const forward = dx * sinY + dz * cosY;
-    return { rx, dy: wy - 68, rz: forward + 56 };
+    return { rx, dy: wy - 62, rz: forward + 50 };
 }
 
 function projectFromCameraLocal(c, w, h) {
-    const pitch = 0.72; // 위에서 45도로 시원하게 내려다보는 쿼터뷰
+    const pitch = 0.70;
     const camY = c.dy * Math.cos(pitch) + c.rz * Math.sin(pitch);
     const depth = -c.dy * Math.sin(pitch) + c.rz * Math.cos(pitch);
     if (depth <= 6) return null;
-    const fov = Math.min(w, h) * 0.95;
+    const fov = Math.min(w, h) * 0.96;
     const scale = fov / depth;
     return {
         sx: w * 0.5 + c.rx * scale,
-        sy: h * 0.22 - camY * scale,
+        sy: h * 0.23 - camY * scale,
         scale,
         depth
     };
@@ -709,45 +787,47 @@ function drawRoadRibbon(pts, halfWidth, fillStyle, strokeStyle, w, h) {
     }
 }
 
-// 트레이너가 어디로 이동하든 주변 반경 320m에 끊임없이 생성되는 도시 블록(도로·건물·가로수·포켓스톱)
-function getStreamingCityObjects() {
-    const cellSize = 68;
+// 점과 러닝 경로(도로) 사이의 최단 거리를 계산해 건물이 절대 도로/네비 위를 침범하지 못하게 방지
+function distToRoutePath(px, pz) {
+    if (routeWorldPts.length < 2) return Infinity;
+    let minD = Infinity;
+    for (let i = 0; i < routeWorldPts.length - 1; i++) {
+        const a = routeWorldPts[i];
+        const b = routeWorldPts[i + 1];
+        const vx = b.x - a.x;
+        const vz = b.z - a.z;
+        const len2 = vx * vx + vz * vz || 1;
+        const t = Math.max(0, Math.min(1, ((px - a.x) * vx + (pz - a.z) * vz) / len2));
+        const projX = a.x + t * vx;
+        const projZ = a.z + t * vz;
+        const d = Math.hypot(px - projX, pz - projZ);
+        if (d < minD) minD = d;
+    }
+    return minD;
+}
+
+// 도로 양옆에 배치되는 건물·가로수 생성 (도로/네비 경로 위는 완전히 비워둠)
+function getRoadsideCityObjects() {
+    const cellSize = 64;
     const gxCenter = Math.floor(trainer.x / cellSize);
     const gzCenter = Math.floor(trainer.z / cellSize);
-    const roads = [];
     const buildings = [];
     const trees = [];
-    const pokestops = [];
-
-    for (let gx = gxCenter - 4; gx <= gxCenter + 4; gx++) {
-        const xLine = gx * cellSize;
-        roads.push({
-            pts: [{ x: xLine, z: (gzCenter - 5) * cellSize }, { x: xLine, z: (gzCenter + 5) * cellSize }],
-            width: gx % 2 === 0 ? 11 : 8
-        });
-    }
-    for (let gz = gzCenter - 4; gz <= gzCenter + 4; gz++) {
-        const zLine = gz * cellSize;
-        roads.push({
-            pts: [{ x: (gxCenter - 5) * cellSize, z: zLine }, { x: (gxCenter + 5) * cellSize, z: zLine }],
-            width: gz % 2 === 0 ? 11 : 8
-        });
-    }
 
     for (let gx = gxCenter - 3; gx <= gxCenter + 3; gx++) {
         for (let gz = gzCenter - 3; gz <= gzCenter + 3; gz++) {
             const hash = Math.abs((gx * 73856093) ^ (gz * 19349663));
             const cx = gx * cellSize + cellSize * 0.5;
             const cz = gz * cellSize + cellSize * 0.5;
+            const hw = 13 + (hash % 4);
 
-            // 공원 구역 (가로수 3그루 + 포켓스톱)
-            if (hash % 5 === 0) {
-                trees.push({ x: cx - 10, z: cz - 8 });
-                trees.push({ x: cx + 10, z: cz + 6 });
-                pokestops.push({ x: cx, z: cz });
+            // 도로 중심에서 28m 이상 떨어진 곳에만 건물/가로수를 세워 길과 네비 위가 겹치지 않게 보장
+            if (distToRoutePath(cx, cz) < hw + 16) continue;
+
+            if (hash % 4 === 0) {
+                trees.push({ x: cx - 8, z: cz - 6 });
+                trees.push({ x: cx + 8, z: cz + 6 });
             } else {
-                // 상가/아파트/오피스 3D 빌딩 + 보도블록 부지 패드
-                const hw = 14 + (hash % 5);
                 buildings.push({
                     poly: [
                         { x: cx - hw, z: cz - hw },
@@ -755,16 +835,13 @@ function getStreamingCityObjects() {
                         { x: cx + hw, z: cz + hw },
                         { x: cx - hw, z: cz + hw }
                     ],
-                    height: 14 + (hash % 4) * 7,
+                    height: 14 + (hash % 4) * 6,
                     style: hash % 4
                 });
-                // 길모퉁이 가로수 1그루 추가
-                trees.push({ x: cx - hw - 4, z: cz + hw + 4 });
             }
         }
     }
-
-    return { roads, buildings, trees, pokestops };
+    return { buildings, trees };
 }
 
 let lastT = performance.now();
@@ -772,8 +849,7 @@ function worldLoop(now) {
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
 
-    // 부드러운 카메라 회전 보간
-    if (autoAlignCam) {
+    if (autoAlignCam && !isUserDragging) {
         let diff = targetCamYaw - camYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
@@ -899,20 +975,21 @@ function render3DWorld(now) {
     const h = worldCanvas.height;
     if (!w || !h) return;
 
+    ctx.clearRect(0, 0, w, h);
     const horizonY = Math.round(h * 0.16);
 
-    // 1. 하늘
+    // 1. 하늘 (카카오 로드뷰가 비칠 수 있도록 반투명 처리)
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-    skyGrad.addColorStop(0, '#0c4a6e');
-    skyGrad.addColorStop(1, '#7dd3fc');
+    skyGrad.addColorStop(0, 'rgba(12, 74, 110, 0.85)');
+    skyGrad.addColorStop(1, 'rgba(125, 211, 252, 0.78)');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, w, horizonY);
 
-    // 2. 잔디/공원 지면
+    // 2. 잔디/도시 지면
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-    groundGrad.addColorStop(0, '#6ee7b7');
-    groundGrad.addColorStop(0.3, '#34d399');
-    groundGrad.addColorStop(1, '#10b981');
+    groundGrad.addColorStop(0, 'rgba(110, 231, 183, 0.85)');
+    groundGrad.addColorStop(0.35, 'rgba(52, 211, 153, 0.88)');
+    groundGrad.addColorStop(1, 'rgba(16, 185, 129, 0.92)');
     ctx.fillStyle = groundGrad;
     ctx.fillRect(0, horizonY, w, h - horizonY);
 
@@ -921,35 +998,40 @@ function render3DWorld(now) {
     ctx.rect(0, horizonY, w, h - horizonY);
     ctx.clip();
 
-    const city = getStreamingCityObjects();
-    const activeRoads = realRoads.length > 0 ? [...city.roads, ...realRoads] : city.roads;
-    const activeBuildings = realBuildings.length > 0 ? [...city.buildings, ...realBuildings] : city.buildings;
-
-    // 3. 도로망 (노란 갓길 경계 + 아스팔트 도로 + 중앙선)
-    activeRoads.forEach(road => {
-        drawRoadRibbon(road.pts, road.width * 0.68, '#fef08a', null, w, h);
-    });
-    activeRoads.forEach(road => {
-        drawRoadRibbon(road.pts, road.width * 0.50, '#1e3a5f', null, w, h);
-        drawRoadRibbon(road.pts, 0.45, 'rgba(255,255,255,0.4)', null, w, h);
+    // 3. 실제 주변 OSM 도로망 (회색 아스팔트 도로)
+    realRoads.forEach(road => {
+        drawRoadRibbon(road.pts, 6.2, '#94a3b8', null, w, h);
+        drawRoadRibbon(road.pts, 4.8, '#334155', null, w, h);
     });
 
-    // 4. 내가 달릴 황금 네비게이션 코스
+    // 4. 내가 달릴 메인 경로: [보도블록 갓길] -> [아스팔트 도로] -> [길 정중앙 노란 네비게이션 라인]
     if (routeWorldPts.length >= 2) {
-        drawRoadRibbon(routeWorldPts, 8.2, '#ca8a04', null, w, h);
-        drawRoadRibbon(routeWorldPts, 5.8, '#facc15', '#fef08a', w, h);
+        // 4-1. 가장 넓은 외곽 보도블록 갓길
+        drawRoadRibbon(routeWorldPts, 11.5, '#cbd5e1', null, w, h);
+        // 4-2. 실제 아스팔트 차도 (진회색)
+        drawRoadRibbon(routeWorldPts, 9.2, '#1e293b', null, w, h);
+        // 4-3. 길 위에 딱 겹쳐 깔리는 노란 네비게이션 경로 (목적지까지 이어짐)
+        drawRoadRibbon(routeWorldPts, 4.2, '#eab308', null, w, h);
+        drawRoadRibbon(routeWorldPts, 2.8, '#fef08a', null, w, h);
     }
 
-    // 5. 가는 길 양옆에 끊임없이 생성되는 3D 건물 & 부지 패드
+    // 5. 도로 밖 양옆에 배치되는 3D 건물 & 가로수 (길·네비 위에는 절대 겹치지 않음)
+    const roadside = getRoadsideCityObjects();
+    const filteredRealBlds = realBuildings.filter(bld => {
+        const cx = bld.poly.reduce((s, p) => s + p.x, 0) / bld.poly.length;
+        const cz = bld.poly.reduce((s, p) => s + p.z, 0) / bld.poly.length;
+        return distToRoutePath(cx, cz) > 18;
+    });
+    const allBuildings = [...roadside.buildings, ...filteredRealBlds];
+
     const palettes = [
-        { side: 'rgba(30, 58, 95, 0.62)', roof: 'rgba(224, 242, 254, 0.92)' },
-        { side: 'rgba(51, 65, 85, 0.65)', roof: 'rgba(241, 245, 249, 0.94)' },
-        { side: 'rgba(15, 118, 110, 0.58)', roof: 'rgba(204, 251, 241, 0.92)' },
-        { side: 'rgba(67, 56, 202, 0.52)', roof: 'rgba(224, 231, 255, 0.92)' }
+        { side: 'rgba(30, 58, 95, 0.72)', roof: 'rgba(224, 242, 254, 0.94)' },
+        { side: 'rgba(51, 65, 85, 0.75)', roof: 'rgba(241, 245, 249, 0.95)' },
+        { side: 'rgba(15, 118, 110, 0.68)', roof: 'rgba(204, 251, 241, 0.94)' },
+        { side: 'rgba(67, 56, 202, 0.64)', roof: 'rgba(224, 231, 255, 0.94)' }
     ];
 
-    // 깊이 정렬 (멀리 있는 건물부터 그려 겹침 자연스럽게 처리)
-    const sortedBlds = activeBuildings.map(bld => {
+    const sortedBlds = allBuildings.map(bld => {
         const cx = bld.poly.reduce((s, p) => s + p.x, 0) / bld.poly.length;
         const cz = bld.poly.reduce((s, p) => s + p.z, 0) / bld.poly.length;
         const loc = toCameraLocal(cx, 0, cz);
@@ -961,8 +1043,7 @@ function render3DWorld(now) {
         const topPts = bld.poly.map(p => project3D(p.x, bld.height, p.z, w, h));
         if (!padPts.every(Boolean) || !topPts.every(Boolean)) return;
 
-        // 보도블록 건물 부지 패드
-        ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.78)';
         ctx.beginPath();
         ctx.moveTo(padPts[0].sx, padPts[0].sy);
         padPts.slice(1).forEach(p => ctx.lineTo(p.sx, p.sy));
@@ -994,8 +1075,7 @@ function render3DWorld(now) {
         ctx.stroke();
     });
 
-    // 6. 가로수 & 포켓스톱 마커
-    city.trees.forEach(tr => {
+    roadside.trees.forEach(tr => {
         const g = project3D(tr.x, 0, tr.z, w, h);
         const top = project3D(tr.x, 9, tr.z, w, h);
         if (!g || !top || g.depth > 280) return;
@@ -1008,23 +1088,9 @@ function render3DWorld(now) {
         ctx.fill();
     });
 
-    city.pokestops.forEach((ps, idx) => {
-        const g = project3D(ps.x, 0, ps.z, w, h);
-        const top = project3D(ps.x, 16 + Math.sin(now * 0.004 + idx) * 2, ps.z, w, h);
-        if (!g || !top || g.depth > 280) return;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(g.sx, g.sy); ctx.lineTo(top.sx, top.sy); ctx.stroke();
-        ctx.fillStyle = '#0284c7';
-        ctx.beginPath();
-        ctx.moveTo(top.sx, top.sy - 7); ctx.lineTo(top.sx + 6, top.sy);
-        ctx.lineTo(top.sx, top.sy + 7); ctx.lineTo(top.sx - 6, top.sy);
-        ctx.closePath(); ctx.fill();
-    });
-
     ctx.restore();
 
-    // 7. 목표 포켓몬 + 화면 밖일 때 방향 화살표 안내
+    // 6. 길 끝 목적지 포켓몬
     pokeScreenHitBox = null;
     if (targetPokemon) {
         const tw = latLngToWorld(targetPokemon.lat, targetPokemon.lng);
@@ -1037,16 +1103,16 @@ function render3DWorld(now) {
 
             if (groundP) {
                 ctx.strokeStyle = '#facc15';
-                ctx.lineWidth = 2.8;
+                ctx.lineWidth = 3;
                 ctx.beginPath();
-                ctx.ellipse(groundP.sx, groundP.sy, sz * 0.4, sz * 0.15, 0, 0, Math.PI * 2);
+                ctx.ellipse(groundP.sx, groundP.sy, sz * 0.42, sz * 0.16, 0, 0, Math.PI * 2);
                 ctx.stroke();
             }
 
             ctx.drawImage(targetSpriteImg, drawX, drawY, sz, sz);
             pokeScreenHitBox = { x: drawX, y: drawY, w: sz, h: sz };
 
-            if (getDistanceToTargetPokemon() <= 90) {
+            if (getDistanceToTargetPokemon() <= 95) {
                 ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
                 ctx.beginPath();
                 ctx.roundRect(p.sx - 48, drawY - 22, 96, 19, 9.5);
@@ -1057,7 +1123,6 @@ function render3DWorld(now) {
                 ctx.fillText('👆 터치해서 포획!', p.sx, drawY - 9);
             }
         } else {
-            // 목표 포켓몬이 화면 밖에 있을 때 상단 거리/방향 레이더 배지 표시
             const distM = Math.round(getDistanceToTargetPokemon());
             ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
             ctx.beginPath();
@@ -1070,13 +1135,13 @@ function render3DWorld(now) {
         }
     }
 
-    // 8. 트레이너 (쿼터뷰 화면 하단 중앙에 항상 선명하게 표시)
+    // 7. 3D 트레이너
     const tp = project3D(trainer.x, 0, trainer.z, w, h);
     const tx = tp ? tp.sx : w * 0.5;
     const ty = tp ? tp.sy : h * 0.76;
     drawPoGoTrainer(tx, ty, trainer.walkCycle, trainer.moving, now);
 
-    // 9. 우측 상단 나침반(시점 정면 복귀) 버튼
+    // 8. 우측 상단 나침반 (정면 시점 복귀) 버튼
     const btnX = w - 32;
     const btnY = 62;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
