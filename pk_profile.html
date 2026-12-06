@@ -134,4 +134,306 @@
             { id: 25, name: "피카츄" },
             { id: 7, name: "꼬부기" },
             { id: 1, name: "이상해씨" },
-            { id: 133,
+            { id: 133, name: "이브이" },
+            { id: 59, name: "윈디" },
+            { id: 131, name: "라프라스" },
+            { id: 94, name: "팬텀" },
+            { id: 6, name: "리자몽" },
+            { id: 448, name: "루카리오" },
+            { id: 143, name: "잠만보" },
+            { id: 149, name: "망나뇽" },
+            { id: 150, name: "뮤츠" }
+        ];
+
+        const dummyBattleHistory = [
+            { id: 1, date: "2025-12-09 14:30", result: "승리", 
+              myNickname: "트레이너 Seocup", myPokemon: ["피카츄", "리자몽", "꼬부기"], 
+              opponentNickname: "라이벌 철수", opponentPokemon: ["라이츄", "이상해꽃", "망나뇽"], reason: "상성 우위" },
+            { id: 2, date: "2025-12-08 10:15", result: "패배", 
+              myNickname: "트레이너 Seocup", myPokemon: ["파이리", "꼬렛", "버터플"], 
+              opponentNickname: "트레이너 유리", opponentPokemon: ["꼬부기", "뮤츠", "잠만보"], reason: "화력 부족" }
+        ];
+        
+        const POKEMON_URL_MAP = {
+            "피카츄": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png",
+            "리자몽": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/6.png",
+            "꼬부기": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/7.png",
+            "이상해씨": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png",
+            "이브이": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/133.png",
+            "윈디": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/59.png",
+            "라프라스": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/131.png",
+            "루카리오": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/448.png",
+            "라이츄": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/26.png",
+            "이상해꽃": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/3.png",
+            "망나뇽": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/149.png",
+            "파이리": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png",
+            "꼬렛": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/19.png",
+            "버터플": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/12.png",
+            "뮤츠": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/150.png",
+            "잠만보": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/143.png",
+            "팬텀": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/94.png",
+            "DEFAULT": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/0.png"
+        };
+        
+        function getPokemonImageHTML(pokemonArray) {
+            if (!pokemonArray || !Array.isArray(pokemonArray) || pokemonArray.length === 0) {
+                return '<span class="text-[var(--text-sub)] text-xs">정보 없음</span>';
+            }
+            
+            const images = pokemonArray.map(name => {
+                const url = POKEMON_URL_MAP[name] || POKEMON_URL_MAP["DEFAULT"];
+                return `<img src="${url}" alt="${name}" title="${name}" class="bg-white rounded-full border border-gray-200">`;
+            }).join('');
+            
+            return `<div class="pokemon-img-list flex items-center pl-2">${images}</div>`;
+        }
+
+        window.selectPokedexPokemon = function(speciesId) {
+            const entry = currentMergedDex[speciesId];
+            if (!entry) return;
+
+            localStorage.setItem('pokerun_selected_pokemon', JSON.stringify(entry));
+            if (currentPokemonId && currentPokemonId !== 'dummy_test') {
+                db.ref(`users/${currentPokemonId}/selectedPokemon`).set(entry);
+            }
+
+            const badge = document.getElementById('selected-poke-badge');
+            if (badge) badge.innerText = `대표: ${entry.name}`;
+            renderPokedex(currentMergedDex);
+        };
+
+        function renderPokedex(firebasePokedexObj) {
+            const localDex = JSON.parse(localStorage.getItem('pokerun_pokedex') || '{}');
+            const merged = { ...localDex, ...(firebasePokedexObj || {}) };
+            currentMergedDex = merged;
+
+            const unlockedIds = Object.keys(merged).map(Number);
+            const countEl = document.getElementById('pokedex-count');
+            if (countEl) countEl.innerText = unlockedIds.length;
+
+            const savedSelected = JSON.parse(localStorage.getItem('pokerun_selected_pokemon') || 'null');
+            const badge = document.getElementById('selected-poke-badge');
+            if (badge) {
+                badge.innerText = savedSelected ? `대표: ${savedSelected.name}` : '도감에서 선택';
+            }
+
+            const grid = document.getElementById('pokedex-grid');
+            if (!grid) return;
+
+            grid.innerHTML = POKEDEX_SPECIES.map(sp => {
+                const entry = merged[sp.id];
+                const isUnlocked = Boolean(entry);
+                const isSelected = savedSelected && Number(savedSelected.id) === sp.id;
+                const borderStyle = isSelected
+                    ? 'border-2 border-[var(--volt)] bg-blue-50/60'
+                    : 'border border-[var(--border-color)] bg-[var(--bg-card)]';
+
+                return `
+                    <button type="button"
+                        ${isUnlocked ? `onclick="selectPokedexPokemon(${sp.id})"` : 'disabled'}
+                        class="${borderStyle} rounded-xl p-2 text-center transition-all ${isUnlocked ? 'cursor-pointer active:scale-95 shadow-sm' : 'opacity-40 grayscale cursor-not-allowed'}">
+                        <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${sp.id}.png"
+                             alt="${sp.name}" class="w-11 h-11 mx-auto object-contain">
+                        <div class="font-bold text-[11px] text-[var(--text-main)] truncate mt-0.5">
+                            ${isUnlocked ? sp.name : '???'}
+                        </div>
+                        <div class="text-[9px] font-bold ${isUnlocked ? 'text-[var(--volt)]' : 'text-[var(--text-sub)]'}">
+                            ${isUnlocked ? `CP ${entry.bestCp || 500}` : '미등록'}
+                        </div>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function updateUI(data) {
+            const battle = data.battle || { wins: 0, loses: 0 };
+            
+            document.getElementById('player-rank').innerText = data.rank ? data.rank : '--';
+            document.getElementById('player-score').innerText = data.score ? data.score.toLocaleString() : 0;
+
+            document.getElementById('win-count-total').innerText = battle.wins;
+            document.getElementById('lose-count-total').innerText = battle.loses;
+            
+            document.getElementById('profile-content').classList.remove('opacity-0');
+            document.getElementById('profile-content').classList.add('opacity-100');
+        }
+
+        function renderBattleHistory(historyData, filter) {
+            const historyList = document.getElementById('history-list');
+            historyList.innerHTML = '';
+            
+            const filteredData = historyData.filter(record => {
+                if (filter === 'win') return record.result === "승리";
+                if (filter === 'lose') return record.result === "패배";
+                return true;
+            });
+            
+            if (filteredData.length === 0) {
+                 historyList.innerHTML = `<li class="p-6 bg-[var(--bg-card)] rounded-lg text-sm text-[var(--text-sub)] text-center border border-dashed border-[var(--border-color)]">
+                    기록된 ${filter === 'win' ? '승리' : '패배'} 전투가 없습니다.
+                 </li>`;
+                 return;
+            }
+
+            filteredData.forEach(record => {
+                const isWin = record.result === "승리";
+                const resultColor = isWin ? 'text-green-500' : 'text-red-500';
+                const icon = isWin ? 'trophy' : 'x-circle';
+                
+                const myPokemonHTML = getPokemonImageHTML(record.myPokemon);
+                const opponentPokemonHTML = getPokemonImageHTML(record.opponentPokemon);
+
+                const item = document.createElement('li');
+                item.className = `p-4 bg-[var(--bg-card)] rounded-xl border border-[var(--border-color)] flex flex-col gap-3 shadow-sm hover:shadow-md transition-shadow`;
+                
+                item.innerHTML = `
+                    <div class="flex justify-between items-start border-b border-[var(--border-color)] pb-2">
+                        <div>
+                            <span class="font-bold ${resultColor} text-lg flex items-center gap-1">
+                                <i data-lucide="${icon}" class="w-5 h-5"></i> ${record.result}
+                            </span>
+                            <p class="text-xs text-[var(--text-sub)] mt-1 font-mono">${record.date}</p>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-xs font-bold text-[var(--text-sub)] px-2 py-1 rounded bg-[var(--bg-sub)]">
+                                ${record.reason || '사유 없음'}
+                            </span>
+                        </div>
+                    </div>
+                    
+                    <div class="flex items-center justify-between pt-1">
+                        <div class="flex-1">
+                            <p class="text-xs font-bold text-[var(--text-main)] mb-1 pl-1">ME</p>
+                            ${myPokemonHTML}
+                        </div>
+                        
+                        <div class="px-2 text-[var(--text-sub)] font-bold italic">VS</div>
+                        
+                        <div class="flex-1 text-right">
+                             <p class="text-xs font-bold text-[var(--text-main)] mb-1 pr-1">OPPONENT</p>
+                            <div class="flex justify-end">
+                                ${opponentPokemonHTML}
+                            </div>
+                        </div>
+                    </div>
+                `;
+                historyList.appendChild(item);
+            });
+            lucide.createIcons();
+        }
+
+        window.toggleBattleHistory = function(filterType) {
+            const historyDiv = document.getElementById('battle-history');
+            const historyTitle = document.getElementById('history-title');
+            const btnWin = document.getElementById('btn-win');
+            const btnLose = document.getElementById('btn-lose');
+            
+            btnWin.classList.remove('border-[var(--volt)]', 'ring-2', 'ring-blue-100');
+            btnLose.classList.remove('border-red-500', 'ring-2', 'ring-red-100');
+            
+            if (currentFilter === filterType) {
+                historyDiv.classList.add('hidden');
+                currentFilter = null;
+            } else {
+                currentFilter = filterType;
+                
+                if (filterType === 'win') {
+                    btnWin.classList.add('border-[var(--volt)]', 'ring-2', 'ring-blue-100');
+                } else {
+                    btnLose.classList.add('border-red-500', 'ring-2', 'ring-red-100');
+                }
+
+                historyTitle.innerHTML = filterType === 'win' 
+                    ? `<i data-lucide="trophy" class="w-4 h-4 text-green-500"></i> 승리 기록 모아보기`
+                    : `<i data-lucide="x-circle" class="w-4 h-4 text-red-500"></i> 패배 기록 모아보기`;
+
+                renderBattleHistory(allBattleHistory, currentFilter);
+                historyDiv.classList.remove('hidden');
+            }
+            lucide.createIcons();
+        }
+
+        window.loadPokemonProfile = (pokemonId) => {
+            if (!pokemonId || pokemonId === 'dummy_test') {
+                const dummyData = {
+                    rank: 12,
+                    score: 1250,
+                    battle: { wins: 2, loses: 1 }
+                };
+                updateUI(dummyData);
+                currentPokemonId = 'dummy_test';
+                allBattleHistory = dummyBattleHistory;
+                renderPokedex(null);
+                return;
+            }
+
+            const userRef = db.ref('users/' + pokemonId);
+
+            userRef.on('value', (snap) => {
+                try {
+                    const data = snap.val();
+
+                    if (data) {
+                        let historyList = [];
+                        if (data.battleHistory) {
+                            historyList = Object.values(data.battleHistory);
+                        }
+
+                        let wins = 0;
+                        let losses = 0;
+                        historyList.forEach(record => {
+                            if (record.result === "승리") wins++;
+                            else if (record.result === "패배") losses++;
+                        });
+
+                        const uiData = {
+                            rank: '--',
+                            score: (wins * 100) + (losses * 10),
+                            battle: { wins: wins, loses: losses }
+                        };
+
+                        updateUI(uiData);
+                        allBattleHistory = historyList.sort((a, b) => new Date(b.date) - new Date(a.date));
+                        renderPokedex(data.pokedex);
+
+                    } else {
+                        updateUI({ rank: '--', score: 0, battle: { wins: 0, loses: 0 } });
+                        allBattleHistory = [];
+                        renderPokedex(null);
+                    }
+                    currentPokemonId = pokemonId;
+
+                } catch (error) {
+                    console.error("Firebase Data Error:", error);
+                    alert("데이터를 불러오는 중 오류가 발생했습니다.");
+                }
+            });
+        };
+
+        window.onload = () => {
+            const savedTheme = localStorage.getItem('theme');
+            if (savedTheme === 'white' || savedTheme === 'light') {
+                 document.documentElement.setAttribute('data-theme', 'white');
+            }
+            
+            lucide.createIcons();
+
+            const urlParams = new URLSearchParams(window.location.search);
+            let targetId = urlParams.get('id'); 
+
+            auth.onAuthStateChanged((user) => {
+                if (!targetId && user) {
+                    targetId = user.uid;
+                }
+                if (!targetId) {
+                    const savedNickname = localStorage.getItem('pokerun_name');
+                    if (savedNickname && savedNickname !== "Trainer") {
+                        targetId = savedNickname; 
+                    }
+                }
+                loadPokemonProfile(targetId || 'dummy_test');
+            });
+        };
+    </script>
+</body>
+</html>
