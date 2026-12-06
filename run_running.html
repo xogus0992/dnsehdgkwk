@@ -7,7 +7,6 @@
     
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,400;0,600;0,700;1,800&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined|Material+Icons" rel="stylesheet">
-    
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     
     <link rel="stylesheet" href="layout.css">
@@ -57,31 +56,48 @@
                     </div>
                 </div>
 
-                <div class="divider" style="opacity: 0.5; margin: 15px 0;"></div>
+                <!-- [추가] 뷰 전환 바 (분할 / 3D 포켓몬 세상 / 2D 지도) -->
+                <div class="view-switch-bar">
+                    <div id="targetPokeLabel" class="target-pill">🎯 목표: 피카츄</div>
+                    <div class="view-tabs">
+                        <button type="button" id="btnViewSplit" class="view-tab active">분할</button>
+                        <button type="button" id="btnViewWorld" class="view-tab">3D세상</button>
+                        <button type="button" id="btnViewMap" class="view-tab">지도</button>
+                    </div>
+                </div>
 
-                <div class="map-container">
-                    <div id="map"></div>
-                    <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
+                <!-- [추가] 3D 포켓몬 세상 + 실시간 지도 통합 스테이지 -->
+                <div class="stage-stack">
+                    <div id="worldPane" class="world-container">
+                        <canvas id="worldCanvas"></canvas>
+                        <div class="world-badge">노란 네비게이션 길을 따라 달리세요!</div>
+                        <div id="joystickZone" class="joystick-zone">
+                            <div id="joystickKnob" class="joystick-knob">이동</div>
+                        </div>
+                    </div>
+
+                    <div id="mapPane" class="map-container">
+                        <div id="map"></div>
+                        <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
+                    </div>
                 </div>
 
             </div>
 
             <div class="bottom-controls">
-                
                 <div id="controlReady" class="control-group">
                     <button id="btnLoad" class="icon-btn-circle" aria-label="코스 불러오기">
                         <span class="material-icons">download</span>
                     </button>
-                    <button id="btnStart" class="start-btn">
-                        RUN
-                    </button>
-                    <div style="width: 50px;"></div> 
+                    <button id="btnStart" class="start-btn">RUN</button>
+                    <button id="btnSimStart" class="sim-btn" title="실내 자동 러닝 테스트">👟자동</button>
                 </div>
 
                 <div id="controlRunning" class="control-group hidden">
                     <button id="btnPause" class="action-btn pause">
                         <span class="material-icons">pause</span>
                     </button>
+                    <button id="btnToggleSim" class="sim-btn">👟시뮬</button>
                     <button id="btnStopRun" class="action-btn stop">
                         <span class="material-icons">stop</span>
                     </button>
@@ -95,7 +111,24 @@
                         <span class="material-icons">stop</span>
                     </button>
                 </div>
+            </div>
 
+            <!-- [추가] 포켓몬 조우 & 포획 오버레이 -->
+            <div id="encounterOverlay" class="encounter-overlay hidden">
+                <div class="enc-top">
+                    <button type="button" id="btnCloseEncounter" class="enc-back-btn">🏃 러닝 복귀</button>
+                    <span class="enc-goal-tag">🎯 목표 지점 도착!</span>
+                </div>
+                <div class="enc-center">
+                    <div class="enc-title"><span id="encName">피카츄</span> · CP <span id="encCp">580</span></div>
+                    <img id="encImg" src="" alt="" class="enc-sprite">
+                    <p id="encMsg" class="enc-msg">몬스터볼을 눌러 포획하세요!</p>
+                </div>
+                <div class="enc-bottom">
+                    <button type="button" id="btnUseBerry" class="enc-item-btn">🍓 열매(<span id="berryCount">5</span>)</button>
+                    <button type="button" id="btnThrowBall" class="pokeball-btn"><span class="pokeball-core"></span></button>
+                    <div class="enc-item-btn">🔴 볼(<span id="ballCount">20</span>)</div>
+                </div>
             </div>
 
             <div id="loadModal" class="modal hidden">
@@ -107,7 +140,6 @@
                     <ul id="savedList" class="saved-list"></ul>
                 </div>
             </div>
-
         </div>
     </main>
     
