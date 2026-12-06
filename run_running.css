@@ -18,34 +18,31 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
     position: relative; box-shadow: 0 0 20px rgba(0,0,0,0.1);
 }
 
-/* [중요] 스크롤 없이 화면 꽉 채우기 설정 */
 .safe-area {
-    flex: 1; 
+    flex: 1;
     padding: 15px 20px 0 20px;
-    display: flex; flex-direction: column; 
-    overflow: hidden; /* 지도 스크롤 방지 */
+    display: flex; flex-direction: column;
+    overflow: hidden;
 }
 
-/* 1. 헤더 */
-.header-section { 
-    display: flex; justify-content: center; align-items: flex-end;     
+.header-section {
+    display: flex; justify-content: center; align-items: flex-end;
     margin-bottom: 5px; margin-top: 5px;
-    flex-shrink: 0; /* 높이 고정 */
+    flex-shrink: 0;
 }
 
 .distance-display {
     flex: 1; display: flex; justify-content: center; padding-right: 10px;
 }
 
-/* [모바일 최적화] 화면 폭에 따라 글자 크기 자동 조절 (50px ~ 75px) */
 .distance-display span {
-    font-size: clamp(50px, 18vw, 75px); 
+    font-size: clamp(50px, 18vw, 75px);
     font-weight: 800; font-style: italic;
     color: #101213; text-shadow: 2px 2px 2px rgba(0,0,0,0.1);
     line-height: 1; letter-spacing: -2px;
 }
 
-.unit-label { 
+.unit-label {
     display: flex; flex-direction: column; justify-content: flex-end;
     width: 50px; padding-bottom: 8px;
 }
@@ -54,10 +51,9 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
 
 .divider { height: 1px; background: #eee; width: 100%; margin: 10px 0; flex-shrink: 0; }
 
-/* 2. 지표 그리드 */
 .metrics-grid {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
-    flex-shrink: 0; /* 높이 고정 */
+    flex-shrink: 0;
 }
 .metric-item { display: flex; flex-direction: column; align-items: flex-start; }
 .metric-label {
@@ -68,16 +64,46 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
     text-shadow: 1px 1px 1px rgba(0,0,0,0.1); white-space: nowrap;
 }
 
-/* 3. 지도 (남는 공간 전부 차지) */
+/* 가로 슬라이드 전환 바 */
+.slide-nav-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    margin: 10px 0 8px 0; flex-shrink: 0; gap: 6px;
+}
+.target-pill {
+    font-size: 11px; font-weight: 800; color: #92400e;
+    background: #fef3c7; padding: 4px 10px; border-radius: 999px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.slide-btn-group {
+    display: flex; background: #f1f5f9; padding: 3px; border-radius: 10px; flex-shrink: 0;
+}
+.slide-tab-btn {
+    border: none; background: transparent; padding: 5px 10px;
+    font-size: 11px; font-weight: 900; border-radius: 8px; cursor: pointer; color: #475569;
+    transition: all 0.2s;
+}
+.slide-tab-btn.active { background: #3586ff; color: #ffffff; box-shadow: 0 2px 6px rgba(53,134,255,0.35); }
+
+/* 가로 슬라이드 뷰포트 */
+.slide-viewport {
+    flex-grow: 1; width: 100%; overflow: hidden; border-radius: var(--radius);
+    margin-bottom: 15px; position: relative;
+}
+.slide-track {
+    display: flex; width: 200%; height: 100%;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.slide-page {
+    width: 50%; height: 100%; flex-shrink: 0; position: relative;
+}
+
 .map-container {
-    flex-grow: 1; /* 남는 높이 모두 차지 */
-    width: 100%; border-radius: var(--radius);
+    width: 100%; height: 100%; border-radius: var(--radius);
     overflow: hidden; position: relative;
     box-shadow: inset 0 0 10px rgba(0,0,0,0.1);
-    margin-bottom: 15px;
     border: 1px solid #eee;
 }
-#map { width: 100%; height: 100%; background: #f0f0f0; } /* 배경색 지정 */
+#map { width: 100%; height: 100%; background: #f0f0f0; }
 
 .gps-status {
     position: absolute; top: 10px; left: 10px;
@@ -85,12 +111,31 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
     padding: 4px 8px; border-radius: 4px; font-size: 10px; z-index: 1000;
 }
 
-/* 4. 컨트롤 버튼 */
+/* 3D 무한 평야 포켓몬 월드 */
+.world-container {
+    width: 100%; height: 100%; border-radius: var(--radius); overflow: hidden;
+    position: relative; background: #0284c7; border: 1px solid #cbd5e1;
+}
+#worldCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.world-badge {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    background: rgba(15,23,42,0.78); color: #fde047;
+    font-size: 11px; font-weight: 800; padding: 5px 12px; border-radius: 999px;
+    text-align: center; pointer-events: none;
+}
+.floating-slide-btn {
+    position: absolute; bottom: 12px; right: 12px; z-index: 1200;
+    background: rgba(15,23,42,0.85); color: #fff; border: 1.5px solid #facc15;
+    padding: 7px 12px; border-radius: 999px; font-size: 11px; font-weight: 900; cursor: pointer;
+}
+.floating-slide-btn.left { right: auto; left: 12px; }
+
+/* 하단 컨트롤 버튼 */
 .bottom-controls {
-    background: white; padding: 15px 25px 30px 25px; 
+    background: white; padding: 15px 25px 30px 25px;
     border-top: 1px solid #eee;
-    display: flex; justify-content: space-between; align-items: center; 
-    position: relative; z-index: 2000; /* 지도 위에 확실히 뜸 */
+    display: flex; justify-content: space-between; align-items: center;
+    position: relative; z-index: 2000;
     flex-shrink: 0;
 }
 .control-group { display: flex; gap: 20px; align-items: center; justify-content: center; width: 100%; }
@@ -104,9 +149,14 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
 
 .start-btn {
     background-color: var(--primary); color: white; border: none;
-    width: 140px; height: 50px; border-radius: 30px; /* 둥글게 */
+    width: 140px; height: 50px; border-radius: 30px;
     font-size: 24px; font-weight: 900; font-style: italic;
     box-shadow: 0 4px 10px rgba(53, 134, 255, 0.4); cursor: pointer;
+}
+
+.sim-btn {
+    height: 46px; padding: 0 13px; border-radius: 999px; border: none;
+    background: #facc15; color: #0f172a; font-weight: 900; font-size: 12px; cursor: pointer;
 }
 
 .action-btn {
@@ -122,62 +172,7 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
 .stop { background-color: var(--danger); }
 .resume { background-color: var(--success); }
 
-/* 모달 */
-.modal { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; justify-content: center; align-items: center; }
-.modal-content { background: white; width: 85%; max-height: 70%; border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
-.modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; font-weight: bold; font-size: 18px; }
-.close-icon { background: none; border: none; cursor: pointer; padding: 5px; }
-.saved-list { list-style: none; overflow-y: auto; padding-right: 5px; }
-.saved-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #eee; cursor: pointer; }
-.saved-item:last-child { border-bottom: none; }
-.mini-map { width: 60px; height: 60px; border: 1px solid #ddd; border-radius: 8px; background: #f9f9f9; }
-
-/* [추가] 3D 포켓몬 월드 & 분할 뷰 & 포획 오버레이 스타일 */
-.view-switch-bar {
-    display: flex; justify-content: space-between; align-items: center;
-    margin: 8px 0 6px 0; flex-shrink: 0;
-}
-.target-pill {
-    font-size: 11px; font-weight: 800; color: #92400e;
-    background: #fef3c7; padding: 3px 9px; border-radius: 999px;
-}
-.view-tabs { display: flex; gap: 4px; background: #f1f5f9; padding: 2px; border-radius: 8px; }
-.view-tab {
-    border: none; background: transparent; padding: 3px 8px;
-    font-size: 11px; font-weight: 800; border-radius: 6px; cursor: pointer; color: #475569;
-}
-.view-tab.active { background: #1e293b; color: #fff; }
-
-.stage-stack {
-    flex-grow: 1; display: flex; flex-direction: column; gap: 8px;
-    min-height: 0; margin-bottom: 12px;
-}
-.world-container {
-    flex: 1.25; width: 100%; border-radius: var(--radius); overflow: hidden;
-    position: relative; background: #38bdf8; border: 1px solid #cbd5e1;
-}
-#worldCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
-.world-badge {
-    position: absolute; top: 8px; left: 8px; background: rgba(15,23,42,0.75);
-    color: #fde047; font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 999px;
-}
-.joystick-zone {
-    position: absolute; right: 10px; bottom: 10px; width: 68px; height: 68px;
-    border-radius: 50%; background: rgba(15,23,42,0.32); border: 1.5px solid rgba(255,255,255,0.7);
-    display: flex; align-items: center; justify-content: center;
-}
-.joystick-knob {
-    width: 30px; height: 30px; border-radius: 50%; background: #fff;
-    border: 2px solid #facc15; font-size: 9px; font-weight: 900; color: #334155;
-    display: flex; align-items: center; justify-content: center; pointer-events: none;
-}
-
-.stage-stack .map-container { flex: 1; margin-bottom: 0; }
-.sim-btn {
-    height: 44px; padding: 0 12px; border-radius: 999px; border: none;
-    background: #facc15; color: #0f172a; font-weight: 900; font-size: 12px; cursor: pointer;
-}
-
+/* 포켓몬 조우 & 포획 오버레이 */
 .encounter-overlay {
     position: absolute; inset: 0; z-index: 15000;
     background: linear-gradient(180deg, #38bdf8 0%, #6ee7b7 55%, #16a34a 100%);
@@ -187,14 +182,24 @@ body { background-color: #f5f5f5; display: flex; justify-content: center; height
 .enc-back-btn { background: rgba(15,23,42,0.7); color: #fff; border: none; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .enc-goal-tag { background: #facc15; color: #0f172a; padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; }
 .enc-center { text-align: center; }
-.enc-title { display: inline-block; background: rgba(15,23,42,0.8); color: #fff; padding: 6px 14px; border-radius: 12px; font-weight: 900; font-size: 16px; }
-.enc-sprite { width: 150px; height: 150px; object-fit: contain; margin: 12px auto; display: block; transition: transform 0.3s; }
+.enc-title { display: inline-block; background: rgba(15,23,42,0.82); color: #fff; padding: 6px 14px; border-radius: 12px; font-weight: 900; font-size: 16px; }
+.enc-sprite { width: 155px; height: 155px; object-fit: contain; margin: 12px auto; display: block; transition: transform 0.3s; }
 .enc-msg { color: #fff; font-weight: 900; font-size: 13px; text-shadow: 0 1px 4px rgba(0,0,0,0.5); }
 .enc-bottom { display: flex; justify-content: center; align-items: center; gap: 16px; }
 .enc-item-btn { background: #fff; border: none; border-radius: 12px; padding: 10px 12px; font-size: 12px; font-weight: 900; cursor: pointer; }
 .pokeball-btn {
-    width: 72px; height: 72px; border-radius: 50%; border: 4px solid #0f172a;
+    width: 74px; height: 74px; border-radius: 50%; border: 4px solid #0f172a;
     background: linear-gradient(180deg, #ef4444 48%, #ffffff 52%);
     display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .pokeball-core { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid #0f172a; }
+
+/* 모달 */
+.modal { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; justify-content: center; align-items: center; }
+.modal-content { background: white; width: 85%; max-height: 70%; border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
+.modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; font-weight: bold; font-size: 18px; }
+.close-icon { background: none; border: none; cursor: pointer; padding: 5px; }
+.saved-list { list-style: none; overflow-y: auto; padding-right: 5px; }
+.saved-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #eee; cursor: pointer; }
+.saved-item:last-child { border-bottom: none; }
+.mini-map { width: 60px; height: 60px; border: 1px solid #ddd; border-radius: 8px; background: #f9f9f9; }
