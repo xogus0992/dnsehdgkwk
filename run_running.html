@@ -3,154 +3,129 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>POKERUN - Running</title>
-    
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,400;0,600;0,700;1,800&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined|Material+Icons" rel="stylesheet">
+    <title>POKÉ RUN - 포켓몬 월드 러닝</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    
-    <link rel="stylesheet" href="layout.css">
-    <link rel="stylesheet" href="run_running.css">
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,700;1,900&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="run_running.css?v=3">
+    <!-- 기존 run_course.html에 사용 중인 카카오 JavaScript 앱 키를 아래에 넣어주세요 -->
+    <script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=YOUR_KAKAO_APP_KEY&libraries=services"></script>
 </head>
 <body>
-    <main class="app-content">
-        <div class="scaffold">
-            <div class="safe-area">
-                
-                <div class="header-section">
-                    <div class="distance-display">
-                        <span id="displayDist">0.00</span>
-                    </div>
-                    <div class="unit-label">
-                        <span>이동거리</span>
-                        <span>km</span>
-                    </div>
-                </div>
-
-                <div class="divider"></div>
-
-                <div class="metrics-grid">
-                    <div class="metric-item">
-                        <div class="metric-label">시간</div>
-                        <div class="metric-value" id="valTime">00:00</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">페이스</div>
-                        <div class="metric-value" id="valPace">0'00"</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">칼로리</div>
-                        <div class="metric-value" id="valCal">0</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">현재 속도</div>
-                        <div class="metric-value" id="valSpeed">0.0</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">평균 속도</div>
-                        <div class="metric-value" id="valAvgSpeed">0.0</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">케이던스</div>
-                        <div class="metric-value" id="valCadence">0</div>
-                    </div>
-                </div>
-
-                <!-- 버튼 클릭 가로 슬라이드 전환 바 -->
-                <div class="slide-nav-bar">
-                    <div id="targetPokeLabel" class="target-pill">🎯 목표: 피카츄</div>
-                    <div class="slide-btn-group">
-                        <button type="button" id="btnSlideMap" class="slide-tab-btn active">🗺️ 러닝 지도</button>
-                        <button type="button" id="btnSlideWorld" class="slide-tab-btn">🎮 포켓몬 월드 →</button>
-                    </div>
-                </div>
-
-                <!-- 가로 슬라이드 뷰포트 -->
-                <div class="slide-viewport">
-                    <div id="slideTrack" class="slide-track">
-                        <!-- 페이지 1: 실시간 GPS 러닝 지도 -->
-                        <div class="slide-page">
-                            <div class="map-container">
-                                <div id="map"></div>
-                                <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
-                                <button type="button" id="btnQuickToWorld" class="floating-slide-btn">포켓몬 월드 보기 →</button>
-                            </div>
-                        </div>
-
-                        <!-- 페이지 2: 무한 평야 + 실제 주변 건물 + 3D 트레이너 월드 -->
-                        <div class="slide-page">
-                            <div id="worldPane" class="world-container">
-                                <canvas id="worldCanvas"></canvas>
-                                <div id="worldBuildingStatus" class="world-badge">GPS 이동에 맞춰 달립니다 · 도착 후 포켓몬을 클릭하세요!</div>
-                                <button type="button" id="btnQuickToMap" class="floating-slide-btn left">← 지도로 돌아가기</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
+    <header>
+        <div class="logo">
+            <img src="assets/logo.png" alt="Logo" onerror="this.style.display='none'"> 
+            <span class="brand-main">POKE</span><span class="brand-sub">RUN</span>
+        </div>
+        <div class="header-icons">
+            <button class="icon-btn" id="btnLoad" title="저장된 코스 불러오기">+</button>
+            <button class="icon-btn" onclick="location.href='run_setting.html'">⚙️</button>
+            <div class="coin-badge">
+                <span class="coin-icon">$</span>
+                <span id="userCoin">500</span>
             </div>
+        </div>
+    </header>
 
-            <div class="bottom-controls">
-                <div id="controlReady" class="control-group">
-                    <button id="btnLoad" class="icon-btn-circle" aria-label="코스 불러오기">
-                        <span class="material-icons">download</span>
-                    </button>
-                    <button id="btnStart" class="start-btn">RUN</button>
-                    <button id="btnSimStart" class="sim-btn" title="실내 테스트용 자동 이동">👟자동</button>
-                </div>
-
-                <div id="controlRunning" class="control-group hidden">
-                    <button id="btnPause" class="action-btn pause">
-                        <span class="material-icons">pause</span>
-                    </button>
-                    <button id="btnToggleSim" class="sim-btn">👟자동</button>
-                    <button id="btnStopRun" class="action-btn stop">
-                        <span class="material-icons">stop</span>
-                    </button>
-                </div>
-
-                <div id="controlPaused" class="control-group hidden">
-                    <button id="btnResume" class="action-btn resume">
-                        <span class="material-icons">play_arrow</span>
-                    </button>
-                    <button id="btnStopPaused" class="action-btn stop">
-                        <span class="material-icons">stop</span>
-                    </button>
-                </div>
+    <div class="main-container">
+        <div class="stats-board">
+            <div class="hero-stat">
+                <div class="hero-val" id="displayDist">0.00</div>
+                <div class="hero-unit">이동거리<br><span>km</span></div>
             </div>
-
-            <!-- 포켓몬 조우 & 포획 후 도감 등록 오버레이 -->
-            <div id="encounterOverlay" class="encounter-overlay hidden">
-                <div class="enc-top">
-                    <button type="button" id="btnCloseEncounter" class="enc-back-btn">🏃 러닝 복귀</button>
-                    <span class="enc-goal-tag">🎯 야생 포켓몬 조우!</span>
-                </div>
-                <div class="enc-center">
-                    <div class="enc-title"><span id="encName">피카츄</span> · CP <span id="encCp">580</span></div>
-                    <img id="encImg" src="" alt="" class="enc-sprite">
-                    <p id="encMsg" class="enc-msg">몬스터볼을 눌러 포획 후 도감에 등록하세요!</p>
-                </div>
-                <div class="enc-bottom">
-                    <button type="button" id="btnUseBerry" class="enc-item-btn">🍓 열매(<span id="berryCount">5</span>)</button>
-                    <button type="button" id="btnThrowBall" class="pokeball-btn"><span class="pokeball-core"></span></button>
-                    <div class="enc-item-btn">🔴 볼(<span id="ballCount">20</span>)</div>
-                </div>
+            
+            <div class="sub-stats-grid">
+                <div class="stat-item"><span class="label">시간</span><span class="val" id="valTime">00:00</span></div>
+                <div class="stat-item"><span class="label">페이스</span><span class="val" id="valPace">-'--"</span></div>
+                <div class="stat-item"><span class="label">칼로리</span><span class="val" id="valCal">0</span></div>
+                <div class="stat-item"><span class="label">현재 속도</span><span class="val" id="valSpeed">0.0</span></div>
+                <div class="stat-item"><span class="label">평균 속도</span><span class="val" id="valAvgSpeed">0.0</span></div>
+                <div class="stat-item"><span class="label">케이던스</span><span class="val" id="valCadence">0</span></div>
             </div>
+        </div>
 
-            <div id="loadModal" class="modal hidden">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <span>내 코스 불러오기</span>
-                        <button id="closeLoadBtn" class="close-icon"><span class="material-icons">close</span></button>
-                    </div>
-                    <ul id="savedList" class="saved-list"></ul>
+        <!-- 뷰 전환 바 -->
+        <div class="view-switch-bar">
+            <span id="targetPokeLabel" class="target-poke-badge">🎯 목표 포켓몬 탐색 중</span>
+            <div class="view-switch-btns">
+                <button type="button" id="btnSlideMap" class="slide-tab-btn active">🗺️ 러닝 지도</button>
+                <button type="button" id="btnSlideWorld" class="slide-tab-btn">🎮 포켓몬 월드 →</button>
+            </div>
+        </div>
+
+        <div class="map-section">
+            <div id="slideTrack" class="slide-track">
+                <!-- 1번 페이지: 실제 경로 지도 -->
+                <div class="slide-pane" id="mapPane">
+                    <div id="map"></div>
+                    <div class="gps-status" id="gpsStatus">GPS 연결 중...</div>
+                    <button type="button" id="btnQuickToWorld" class="quick-slide-btn">포켓몬 월드 보기 →</button>
+                </div>
+
+                <!-- 2번 페이지: 카카오 실제 거리·건물 로드뷰 + 3D 트레이너/포켓몬 월드 -->
+                <div class="slide-pane world-pane" id="worldPane">
+                    <div id="kakaoRoadview" style="position:absolute; inset:0; width:100%; height:100%; z-index:1;"></div>
+                    <canvas id="worldCanvas" style="position:absolute; inset:0; width:100%; height:100%; z-index:2;"></canvas>
+                    <div class="world-hud-top" id="worldBuildingStatus" style="z-index:3;">🏙️ 카카오 실제 거리·건물 로드뷰 연동 중...</div>
+                    <button type="button" id="btnQuickToMap" class="quick-slide-btn left" style="z-index:3;">← 지도로 돌아가기</button>
                 </div>
             </div>
         </div>
-    </main>
-    
+
+        <div class="control-area">
+            <div class="control-group" id="controlReady">
+                <button class="btn-circle btn-sub" onclick="alert('오프라인 지도가 준비되었습니다.')" title="오프라인 저장">⬇️</button>
+                <button class="btn-pill btn-primary" id="btnStart">RUN</button>
+                <button class="btn-circle btn-sub" id="btnSimStart" title="실내 자동 테스트 러닝">👟자동</button>
+            </div>
+            <div class="control-group hidden" id="controlRunning">
+                <button class="btn-circle btn-yellow" id="btnPause">❚❚</button>
+                <button class="btn-circle btn-sub" id="btnToggleSim" title="실내 자동 이동 전환">👟자동</button>
+                <button class="btn-circle btn-red" id="btnStopRun">■</button>
+            </div>
+            <div class="control-group hidden" id="controlPaused">
+                <button class="btn-circle btn-green" id="btnResume">▶</button>
+                <button class="btn-circle btn-red" id="btnStopPaused">■</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 실제 거리·건물 배경 위 포켓몬 포획 오버레이 -->
+    <div id="encounterOverlay" class="encounter-overlay hidden">
+        <div class="encounter-card">
+            <div class="encounter-header">
+                <span id="encName" class="enc-name">야생 포켓몬</span>
+                <span class="enc-cp">CP <b id="encCp">500</b></span>
+            </div>
+            <div class="encounter-stage" style="position:relative; overflow:hidden;">
+                <div id="encRoadviewBg" style="position:absolute; inset:0; width:100%; height:100%; opacity:0.85;"></div>
+                <img id="encImg" src="" alt="pokemon" style="position:relative; z-index:2;">
+            </div>
+            <p id="encMsg" class="enc-msg">현실 거리 위에 야생 포켓몬이 나타났다! 몬스터볼을 던지세요!</p>
+            <div class="encounter-actions">
+                <button type="button" id="btnUseBerry" class="enc-btn berry">🍓 열매 (<span id="berryCount">5</span>)</button>
+                <button type="button" id="btnThrowBall" class="enc-btn ball">🔴 볼 던지기 (<span id="ballCount">20</span>)</button>
+                <button type="button" id="btnCloseEncounter" class="enc-btn run">도망</button>
+            </div>
+        </div>
+    </div>
+
+    <nav class="bottom-nav">
+        <a href="run_running.html" class="nav-item active"><span class="nav-icon">🏃‍♂️</span><span>러닝</span></a>
+        <a href="run_course.html" class="nav-item"><span class="nav-icon">🗺️</span><span>코스</span></a>
+        <a href="pok_main.html" class="nav-center-btn"><div class="pokeball-icon"></div></a>
+        <a href="run_record.html" class="nav-item"><span class="nav-icon">📋</span><span>기록</span></a>
+        <a href="run_profile.html" class="nav-item"><span class="nav-icon">👤</span><span>프로필</span></a>
+    </nav>
+
+    <div id="loadModal" class="modal hidden">
+        <div class="modal-content">
+            <h3>저장된 코스 선택</h3>
+            <ul id="savedList" class="saved-list"></ul>
+            <button id="closeLoadBtn" class="btn-close-modal">닫기</button>
+        </div>
+    </div>
+
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script type="module" src="run_running.js"></script>
-    <script type="module" src="layout.js"></script>
+    <script type="module" src="run_running.js?v=3"></script>
 </body>
 </html>
