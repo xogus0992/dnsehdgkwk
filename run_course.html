@@ -14,26 +14,32 @@
     <link rel="stylesheet" href="run_course.css">
     <link rel="stylesheet" href="layout.css">
     <style>
-        /* 지도 위 야생 포켓몬 마커 & 선택 카드 스타일 (기존 CSS와 충돌 없음) */
-        .poke-map-pin { display: flex; align-items: center; justify-content: center; }
+        .poke-map-pin { display: flex; flex-direction: column; align-items: center; justify-content: center; }
         .poke-pin-bubble {
-            width: 40px; height: 40px; border-radius: 50%;
-            background: rgba(255,255,255,0.95); border: 2.5px solid #facc15;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.25);
-            display: flex; align-items: center; justify-content: center;
+            width: 42px; height: 42px; border-radius: 50%;
+            background: rgba(255,255,255,0.96); border: 2.5px solid #facc15;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.28);
+            display: flex; align-items: center; justify-content: center; position: relative;
+        }
+        .poke-pin-bubble.tier-rare { border-color: #38bdf8; }
+        .poke-pin-bubble.tier-epic { border-color: #a855f7; }
+        .poke-pin-bubble.tier-legendary { border-color: #f97316; box-shadow: 0 0 12px rgba(249,115,22,0.75); }
+        .poke-tier-tag {
+            position: absolute; bottom: -7px; font-size: 8px; font-weight: 900;
+            padding: 1px 5px; border-radius: 999px; background: #0f172a; color: #fde047; white-space: nowrap;
         }
         .poke-target-card {
             position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 1000;
-            background: rgba(255,255,255,0.96); backdrop-filter: blur(6px);
-            border: 2px solid #facc15; border-radius: 14px; padding: 8px 12px;
+            background: rgba(255,255,255,0.97); backdrop-filter: blur(6px);
+            border: 2px solid #facc15; border-radius: 14px; padding: 9px 12px;
             display: flex; align-items: center; justify-content: space-between;
-            box-shadow: 0 6px 16px rgba(0,0,0,0.18);
+            box-shadow: 0 6px 18px rgba(0,0,0,0.2);
         }
         .poke-target-card.hidden { display: none !important; }
         .poke-route-btn {
-            background: linear-gradient(135deg, #facc15, #f97316);
-            color: #0f172a; border: none; border-radius: 10px;
-            padding: 8px 12px; font-weight: 900; font-size: 12px; cursor: pointer;
+            background: linear-gradient(135deg, #3586ff, #1d4ed8);
+            color: #ffffff; border: none; border-radius: 10px;
+            padding: 8px 12px; font-weight: 900; font-size: 12px; cursor: pointer; flex-shrink: 0;
         }
     </style>
 </head>
@@ -98,19 +104,18 @@
 
             <div class="map-container">
                 <div id="map"></div>
-                <!-- 선택된 야생 포켓몬 길찾기 카드 -->
                 <div id="selectedPokeCard" class="poke-target-card hidden">
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <img id="spcImg" src="" alt="" style="width:38px;height:38px;object-fit:contain;background:#fef9c3;border-radius:10px;">
-                        <div>
-                            <div style="font-weight:900;font-size:13px;color:#0f172a;">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <img id="spcImg" src="" alt="" style="width:40px;height:40px;object-fit:contain;background:#fef9c3;border-radius:10px;flex-shrink:0;">
+                        <div style="min-width:0;">
+                            <div style="font-weight:900;font-size:13px;color:#0f172a;display:flex;align-items:center;gap:4px;">
                                 <span id="spcName">피카츄</span>
-                                <span id="spcCp" style="font-size:11px;color:#b45309;margin-left:4px;">CP 580</span>
+                                <span id="spcTier" style="font-size:10px;background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:999px;">NORMAL</span>
                             </div>
-                            <div id="spcDist" style="font-size:11px;color:#64748b;font-weight:700;">직선 약 300m</div>
+                            <div id="spcDist" style="font-size:11px;color:#64748b;font-weight:700;">현재 위치에서 300m · CP 580</div>
                         </div>
                     </div>
-                    <button id="routeToPokeBtn" type="button" class="poke-route-btn">🎯 길찾기 연결</button>
+                    <button id="routeToPokeBtn" type="button" class="poke-route-btn">🎯 빠른 길찾기</button>
                 </div>
             </div>
         </div>
@@ -121,7 +126,6 @@
             <button id="saveBtn" class="icon-action"><span class="material-icons">upload</span></button>
         </div>
 
-        <!-- 저장된 코스 불러오기 모달 -->
         <div id="loadModal" class="modal hidden">
             <div class="modal-content">
                 <div class="modal-header">
