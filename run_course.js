@@ -8,17 +8,30 @@ const ALL_LANDMARKS = [];
 if (typeof STATIONS_DATA !== 'undefined') ALL_LANDMARKS.push(...STATIONS_DATA);
 if (typeof CAMPUS_DATA !== 'undefined') ALL_LANDMARKS.push(...CAMPUS_DATA);
 
-// [추가] 지도 위 스폰 포켓몬 풀
-const POKEMON_POOL = [
-    { id: 25, name: '피카츄', baseCp: 580, hp: 130, atk: 24 },
-    { id: 6, name: '리자몽', baseCp: 1420, hp: 175, atk: 34 },
-    { id: 7, name: '꼬부기', baseCp: 540, hp: 128, atk: 21 },
-    { id: 1, name: '이상해씨', baseCp: 560, hp: 132, atk: 22 },
-    { id: 133, name: '이브이', baseCp: 610, hp: 135, atk: 23 },
-    { id: 94, name: '팬텀', baseCp: 1380, hp: 162, atk: 36 },
-    { id: 149, name: '망나뇽', baseCp: 1680, hp: 195, atk: 39 },
-    { id: 143, name: '잠만보', baseCp: 1550, hp: 225, atk: 30 }
-];
+// 거리 등급별 포켓몬 풀 (현재 위치 기준 멀수록 희귀 포켓몬 드랍율 상승)
+const POKEMON_TIERS = {
+    normal: [
+        { id: 25, name: '피카츄', baseCp: 580, hp: 130, atk: 24, catchBonus: 0.05 },
+        { id: 7, name: '꼬부기', baseCp: 540, hp: 128, atk: 21, catchBonus: 0.05 },
+        { id: 1, name: '이상해씨', baseCp: 560, hp: 132, atk: 22, catchBonus: 0.05 },
+        { id: 133, name: '이브이', baseCp: 610, hp: 135, atk: 23, catchBonus: 0.05 }
+    ],
+    rare: [
+        { id: 59, name: '윈디', baseCp: 1340, hp: 170, atk: 32, catchBonus: 0.0 },
+        { id: 131, name: '라프라스', baseCp: 1390, hp: 190, atk: 29, catchBonus: 0.0 },
+        { id: 94, name: '팬텀', baseCp: 1380, hp: 162, atk: 36, catchBonus: 0.0 }
+    ],
+    epic: [
+        { id: 6, name: '리자몽', baseCp: 1480, hp: 178, atk: 35, catchBonus: -0.05 },
+        { id: 448, name: '루카리오', baseCp: 1520, hp: 172, atk: 37, catchBonus: -0.05 },
+        { id: 143, name: '잠만보', baseCp: 1590, hp: 225, atk: 31, catchBonus: -0.05 }
+    ],
+    legendary: [
+        { id: 149, name: '망나뇽', baseCp: 1760, hp: 198, atk: 40, catchBonus: -0.08 },
+        { id: 150, name: '뮤츠', baseCp: 1980, hp: 210, atk: 45, catchBonus: -0.10 }
+    ]
+};
+
 const getPokeSprite = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
 
 let map, polylineLayer;
@@ -31,7 +44,6 @@ let rotationCount = 0;
 let currentUser = null;
 let ps;
 
-// [추가] 지도 야생 포켓몬 상태
 let wildPokemonMarkers = [];
 let selectedMapPokemon = null;
 let targetRunPokemon = null;
@@ -60,7 +72,6 @@ function initMap() {
         maxZoom: 19, attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
-    // 지도 빈 곳 탭 시 목적지 바로 지정 가능
     map.on('click', (e) => {
         selectedMapPokemon = null;
         document.getElementById('selectedPokeCard')?.classList.add('hidden');
@@ -79,50 +90,101 @@ function initMap() {
     }
 }
 
-// [추가] 주변 야생 포켓몬 5마리 랜덤 스폰
+function pickPokemonByDistanceDropRate(distKm) {
+    const roll = Math.random();
+    let tierKey = 'normal';
+    let dropRatePercent = 70;
+
+    if (distKm >= 1.8) {
+        if (roll < 0.35) { tierKey = 'legendary'; dropRatePercent = 35; }
+        else if (roll < 0.75) { tierKey = 'epic'; dropRatePercent = 40; }
+        else { tierKey = 'rare'; dropRatePercent = 25; }
+    } else if (distKm >= 1.0) {
+        if (roll < 0.12) { tierKey = 'legendary'; dropRatePercent = 12; }
+        else if (roll < 0.48) { tierKey = 'epic'; dropRatePercent = 36; }
+        else if (roll < 0.85) { tierKey = 'rare'; dropRatePercent = 37; }
+        else { tierKey = 'normal'; dropRatePercent = 15; }
+    } else if (distKm >= 0.5) {
+        if (roll < 0.15) { tierKey = 'epic'; dropRatePercent = 15; }
+        else if (roll < 0.60) { tierKey = 'rare'; dropRatePercent = 45; }
+        else { tierKey = 'normal'; dropRatePercent = 40; }
+    } else {
+        if (roll < 0.20) { tierKey = 'rare'; dropRatePercent = 20; }
+        else { tierKey = 'normal'; dropRatePercent = 80; }
+    }
+
+    const list = POKEMON_TIERS[tierKey];
+    const picked = list[Math.floor(Math.random() * list.length)];
+    const distanceMultiplier = 1 + Math.min(0.45, distKm * 0.15);
+
+    return {
+        ...picked,
+        tier: tierKey.toUpperCase(),
+        dropRatePercent,
+        cp: Math.round(picked.baseCp * distanceMultiplier * (0.9 + Math.random() * 0.2))
+    };
+}
+
 function spawnWildPokemonOnMap(centerLoc) {
     wildPokemonMarkers.forEach(m => map.removeLayer(m));
     wildPokemonMarkers = [];
     const base = startPoint || centerLoc || userLoc;
-    const goalKm = Math.max(0.4, Math.min(3.5, parseFloat(goalInput?.value) || 1.5));
+    const goalKm = Math.max(0.5, Math.min(5.0, parseFloat(goalInput?.value) || 2.5));
 
-    for (let i = 0; i < 5; i++) {
-        const tmpl = POKEMON_POOL[Math.floor(Math.random() * POKEMON_POOL.length)];
-        const bearing = (i * 72) + Math.random() * 40;
-        const distKm = 0.25 + Math.random() * (goalKm * 0.55);
-        const pt = getPointByBearing(base, bearing, distKm);
+    const distanceBands = [
+        0.25 + Math.random() * 0.25,
+        0.30 + Math.random() * 0.30,
+        0.65 + Math.random() * 0.45,
+        0.80 + Math.random() * 0.55,
+        Math.max(1.2, goalKm * (0.55 + Math.random() * 0.35)),
+        Math.max(1.8, goalKm * (0.75 + Math.random() * 0.45))
+    ];
+
+    distanceBands.forEach((bandDistKm) => {
+        const randomBearing = Math.random() * 360;
+        const pt = getPointByBearing(base, randomBearing, bandDistKm);
+        const actualDistFromUser = calcDist(userLoc.lat, userLoc.lng, pt.lat, pt.lng);
+        const rolledPoke = pickPokemonByDistanceDropRate(actualDistFromUser);
 
         const wp = {
-            id: tmpl.id,
-            name: tmpl.name,
-            cp: Math.round(tmpl.baseCp * (0.85 + Math.random() * 0.3)),
-            hp: tmpl.hp,
-            atk: tmpl.atk,
+            id: rolledPoke.id,
+            name: rolledPoke.name,
+            tier: rolledPoke.tier,
+            dropRatePercent: rolledPoke.dropRatePercent,
+            cp: rolledPoke.cp,
+            hp: rolledPoke.hp,
+            atk: rolledPoke.atk,
+            catchBonus: rolledPoke.catchBonus,
+            distKm: actualDistFromUser,
             lat: pt.lat,
             lng: pt.lng
         };
 
+        const tierClass = `tier-${wp.tier.toLowerCase()}`;
         const icon = L.divIcon({
             className: 'poke-map-pin',
-            html: `<div class="poke-pin-bubble"><img src="${getPokeSprite(wp.id)}" style="width:34px;height:34px;object-fit:contain;"></div>`,
-            iconSize: [42, 42],
-            iconAnchor: [21, 21]
+            html: `
+                <div class="poke-pin-bubble ${tierClass}">
+                    <img src="${getPokeSprite(wp.id)}" style="width:34px;height:34px;object-fit:contain;">
+                    <span class="poke-tier-tag">${wp.tier}</span>
+                </div>`,
+            iconSize: [44, 48],
+            iconAnchor: [22, 24]
         });
 
         const marker = L.marker([wp.lat, wp.lng], { icon }).addTo(map);
         marker.on('click', (ev) => {
             L.DomEvent.stopPropagation(ev);
             selectedMapPokemon = wp;
-            const origin = startPoint || userLoc;
-            const dKm = calcDist(origin.lat, origin.lng, wp.lat, wp.lng);
+            const dKm = calcDist(userLoc.lat, userLoc.lng, wp.lat, wp.lng);
             document.getElementById('spcImg').src = getPokeSprite(wp.id);
             document.getElementById('spcName').innerText = wp.name;
-            document.getElementById('spcCp').innerText = `CP ${wp.cp}`;
-            document.getElementById('spcDist').innerText = `출발지에서 직선 약 ${Math.round(dKm * 1000)}m`;
+            document.getElementById('spcTier').innerText = `${wp.tier} · 드랍 ${wp.dropRatePercent}%`;
+            document.getElementById('spcDist').innerText = `현재 위치에서 ${dKm.toFixed(2)}km · CP ${wp.cp}`;
             document.getElementById('selectedPokeCard')?.classList.remove('hidden');
         });
         wildPokemonMarkers.push(marker);
-    }
+    });
 }
 
 document.getElementById('respawnPokeBtn')?.addEventListener('click', () => {
@@ -132,9 +194,19 @@ document.getElementById('respawnPokeBtn')?.addEventListener('click', () => {
 document.getElementById('routeToPokeBtn')?.addEventListener('click', async () => {
     if (!selectedMapPokemon) return;
     targetRunPokemon = selectedMapPokemon;
-    endPoint = { lat: selectedMapPokemon.lat, lng: selectedMapPokemon.lng, name: `${selectedMapPokemon.name} 출현 지점` };
+    endPoint = {
+        lat: selectedMapPokemon.lat,
+        lng: selectedMapPokemon.lng,
+        name: `${selectedMapPokemon.name} (${selectedMapPokemon.tier})`
+    };
     const endIn = document.getElementById('endInput');
     if (endIn) endIn.value = endPoint.name;
+
+    const origin = startPoint || userLoc;
+    const straightKm = calcDist(origin.lat, origin.lng, endPoint.lat, endPoint.lng);
+    const searchDistDisp = document.getElementById('searchDistDisplay');
+    if (searchDistDisp) searchDistDisp.innerText = straightKm.toFixed(2) + ' km';
+
     setMapMarker('end', endPoint.lat, endPoint.lng, endPoint.name);
     document.getElementById('createCourseBtn')?.click();
 });
@@ -365,7 +437,12 @@ async function generateAndCheckRoute(targetKm) {
     let bestResult = null;
     let attempts = 0;
 
-    while (attempts < 3) {
+    // 포켓몬을 목적지로 선택한 경우 도보/인도 기준 가장 빠른 경로 우선 탐색
+    if (targetRunPokemon && endPoint) {
+        bestResult = await fetchRouteData(toCoords([startPoint, endPoint]));
+    }
+
+    while (!bestResult && attempts < 3) {
         let waypoints = createWaypoints(targetKm, scale);
         let result = await fetchRouteData(waypoints);
         if (result) {
@@ -388,11 +465,11 @@ async function generateAndCheckRoute(targetKm) {
         if (actualDistDisp) actualDistDisp.innerText = bestResult.dist + " km";
         routeCoords = bestResult.coords;
 
-        // 포켓몬을 따로 고르지 않았어도 경로 끝점에 보상 포켓몬 자동 연결
         if (!targetRunPokemon && routeCoords.length > 0) {
             const endLL = routeCoords[routeCoords.length - 1];
-            const tmpl = POKEMON_POOL[Math.floor(Math.random() * POKEMON_POOL.length)];
-            targetRunPokemon = { ...tmpl, cp: tmpl.baseCp, lat: endLL[0], lng: endLL[1] };
+            const distKm = parseFloat(bestResult.dist) || 1.0;
+            const rolled = pickPokemonByDistanceDropRate(distKm);
+            targetRunPokemon = { ...rolled, lat: endLL[0], lng: endLL[1] };
         }
     } else {
         throw new Error("No Valid Route Found");
@@ -453,7 +530,11 @@ async function fetchRouteData(coords) {
         const res = await fetch('https://api.openrouteservice.org/v2/directions/foot-walking/geojson', {
             method: 'POST',
             headers: { 'Authorization': KEY_ORS, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ coordinates: coords })
+            body: JSON.stringify({
+                coordinates: coords,
+                preference: 'fastest',
+                instructions: false
+            })
         });
         if (res.ok) {
             const data = await res.json();
@@ -565,7 +646,6 @@ document.getElementById('startRunningBtn')?.addEventListener('click', () => {
     const actualDistDisp = document.getElementById('actualDistDisplay');
     localStorage.setItem('currentRunDist', actualDistDisp ? actualDistDisp.innerText : '0.00 km');
 
-    // [추가] 선택된 목표 포켓몬 정보 함께 전달
     if (targetRunPokemon) {
         localStorage.setItem('currentRunTargetPokemon', JSON.stringify(targetRunPokemon));
     } else {
